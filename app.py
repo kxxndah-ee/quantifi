@@ -2904,13 +2904,24 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
     active_ans_key = f"quant_active_ans_{code}_{key_suffix}"
     cache_key = f"quant_cache_{code}"
     hist_key = f"quant_hist_{code}_{key_suffix}"
+    price_sig_key = f"quant_price_sig_{code}_{key_suffix}"
 
     if cache_key not in st.session_state:
         st.session_state[cache_key] = {}
     if hist_key not in st.session_state:
         st.session_state[hist_key] = []
 
+    curr_price_sig = f"{round(float(stock_dict.get('close') or 0.0))}_{stock_dict.get('strategy_tag', '')}"
+    if st.session_state.get(price_sig_key) != curr_price_sig:
+        st.session_state[price_sig_key] = curr_price_sig
+        st.session_state[cache_key] = {}
+        st.session_state.pop(active_ans_key, None)
+
     quick_queries = {
+        "upside": {
+            "label": "현시각 이후 예상 상승률",
+            "q": "현시각 이후 예상 상승률"
+        },
         "buy": {
             "label": "지금 사도 되나요?",
             "q": "지금 사도 되나요? 신규 매수 진입 적합도와 손익비를 진단해줘."
@@ -2933,9 +2944,9 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
         }
     }
 
-    # Initial answer or synced answer initialization
+    # Initial answer or synced answer initialization (Default: 현시각 이후 예상 상승률)
     if active_q_key not in st.session_state or active_ans_key not in st.session_state:
-        target_label = st.session_state.get(active_q_key, quick_queries["buy"]["label"])
+        target_label = st.session_state.get(active_q_key, quick_queries["upside"]["label"])
         target_prompt = None
         for _k, _v in quick_queries.items():
             if _v["label"] == target_label:
@@ -2943,7 +2954,7 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
                 break
         if not target_prompt:
             clean_q = target_label.replace("직접 질문:", "", 1).strip()
-            target_prompt = clean_q if clean_q else quick_queries["buy"]["q"]
+            target_prompt = clean_q if clean_q else quick_queries["upside"]["q"]
 
         if target_prompt in st.session_state[cache_key]:
             cur_ans = st.session_state[cache_key][target_prompt]
@@ -2990,38 +3001,44 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
         # Quick Question Buttons (Single-row compact layout in dedicated container)
         with st.container(key=f"qa_btns_{code}_{key_suffix}"):
             st.markdown('<div class="compact-qa-buttons" style="display:none;"></div>', unsafe_allow_html=True)
-            q_cols = st.columns(5, gap="small")
+            q_cols = st.columns(6, gap="small")
 
-            curr_active_q = st.session_state.get(active_q_key, quick_queries["buy"]["label"])
+            curr_active_q = st.session_state.get(active_q_key, quick_queries["upside"]["label"])
 
             clicked_prompt = None
             clicked_label = None
 
             with q_cols[0]:
+                b_type = "primary" if curr_active_q == quick_queries["upside"]["label"] else "secondary"
+                if st.button(quick_queries["upside"]["label"], key=f"btn_quick_upside_{code}_{key_suffix}", type=b_type, use_container_width=True):
+                    clicked_prompt = quick_queries["upside"]["q"]
+                    clicked_label = quick_queries["upside"]["label"]
+
+            with q_cols[1]:
                 b_type = "primary" if curr_active_q == quick_queries["buy"]["label"] else "secondary"
                 if st.button(quick_queries["buy"]["label"], key=f"btn_quick_buy_{code}_{key_suffix}", type=b_type, use_container_width=True):
                     clicked_prompt = quick_queries["buy"]["q"]
                     clicked_label = quick_queries["buy"]["label"]
 
-            with q_cols[1]:
+            with q_cols[2]:
                 b_type = "primary" if curr_active_q == quick_queries["why"]["label"] else "secondary"
                 if st.button(quick_queries["why"]["label"], key=f"btn_quick_why_{code}_{key_suffix}", type=b_type, use_container_width=True):
                     clicked_prompt = quick_queries["why"]["q"]
                     clicked_label = quick_queries["why"]["label"]
 
-            with q_cols[2]:
+            with q_cols[3]:
                 b_type = "primary" if curr_active_q == quick_queries["tp"]["label"] else "secondary"
                 if st.button(quick_queries["tp"]["label"], key=f"btn_quick_tp_{code}_{key_suffix}", type=b_type, use_container_width=True):
                     clicked_prompt = quick_queries["tp"]["q"]
                     clicked_label = quick_queries["tp"]["label"]
 
-            with q_cols[3]:
+            with q_cols[4]:
                 b_type = "primary" if curr_active_q == quick_queries["risk"]["label"] else "secondary"
                 if st.button(quick_queries["risk"]["label"], key=f"btn_quick_risk_{code}_{key_suffix}", type=b_type, use_container_width=True):
                     clicked_prompt = quick_queries["risk"]["q"]
                     clicked_label = quick_queries["risk"]["label"]
 
-            with q_cols[4]:
+            with q_cols[5]:
                 b_type = "primary" if curr_active_q == quick_queries["chart"]["label"] else "secondary"
                 if st.button(quick_queries["chart"]["label"], key=f"btn_quick_chart_{code}_{key_suffix}", type=b_type, use_container_width=True):
                     clicked_prompt = quick_queries["chart"]["q"]
@@ -3044,7 +3061,7 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
             st.rerun()
 
         # Active Answer Display
-        active_q_disp = st.session_state.get(active_q_key, quick_queries["why"]["label"])
+        active_q_disp = st.session_state.get(active_q_key, quick_queries["upside"]["label"])
         active_ans_disp = st.session_state.get(active_ans_key, "")
 
         st.markdown(

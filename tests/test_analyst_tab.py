@@ -377,7 +377,10 @@ class TestAnalystTab(unittest.TestCase):
         # 1. Verify "수석 애널리스트 실시간 Q&A 콘솔" is deleted from Tab 1 screener box
         self.assertNotIn("수석 애널리스트 실시간 Q&A 콘솔", qa_box_text)
 
-        # 2. Verify "지금 사도 되나요?" is first and "왜 급등하나요?" is second in quick_queries and buttons
+        # 2. Verify "현시각 이후 예상 상승률" is first & default, followed by "지금 사도 되나요?" and "왜 급등하나요?"
+        self.assertIn('"현시각 이후 예상 상승률"', qa_box_text)
+        self.assertIn('st.session_state.get(active_q_key, quick_queries["upside"]["label"])', qa_box_text)
+        self.assertLess(qa_box_text.index('"btn_quick_upside_'), qa_box_text.index('"btn_quick_buy_'))
         self.assertLess(qa_box_text.index('"btn_quick_buy_'), qa_box_text.index('"btn_quick_why_'))
 
     def test_top_sync_clears_cache_and_qa_market_data(self):
