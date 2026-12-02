@@ -632,6 +632,16 @@ class TestAnalystTab(unittest.TestCase):
         self.assertEqual(res_tp["matched_by"], "context")
         self.assertEqual(res_tp["code"], "005930")
 
+    def test_qa_input_instructions_hidden_globally(self):
+        app_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        mobile_media_idx = content.index("/* Mobile Responsive Optimizations")
+        global_css_section = content[:mobile_media_idx]
+        self.assertIn('[data-testid="InputInstructions"]', global_css_section)
+        self.assertIn('div[data-testid="stForm"] [data-testid="InputInstructions"]', global_css_section)
+
 
 if __name__ == "__main__":
     unittest.main()

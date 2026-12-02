@@ -574,6 +574,29 @@ st.markdown("""
     div[data-testid="stChatMessage"] {
         padding: 0.4rem 0.6rem !important;
     }
+
+    /* 질문 입력칸 'Press Enter to submit form' 안내 문구 전역 제거 (PC 및 모바일 공통) */
+    [data-testid="InputInstructions"],
+    [data-testid="InputInstructions"] > span,
+    div[data-testid="InputInstructions"],
+    span[data-testid="InputInstructions"],
+    div[data-testid="stTextInput"] [data-testid="InputInstructions"],
+    div[data-testid="stTextArea"] [data-testid="InputInstructions"],
+    div[data-testid="stForm"] [data-testid="InputInstructions"],
+    div[data-testid="stTextInput"] div:has(> [data-testid="InputInstructions"]) {
+        display: none !important;
+        visibility: hidden !important;
+        height: 0 !important;
+        width: 0 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        font-size: 0 !important;
+        line-height: 0 !important;
+        overflow: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+    }
+
     hr {
         margin: 0.35rem 0 !important;
     }
@@ -1510,22 +1533,6 @@ st.markdown("""
             border: none !important;
             border-bottom: 3px solid #2563EB !important;
             box-shadow: none !important;
-        }
-
-        /* Mobile: 질문칸 'Press Enter to submit form' 안내 문구 삭제 */
-        [data-testid="InputInstructions"],
-        div[data-testid="InputInstructions"],
-        span[data-testid="InputInstructions"],
-        div[data-testid="stTextInput"] [data-testid="InputInstructions"],
-        div[data-testid="stForm"] [data-testid="InputInstructions"] {
-            display: none !important;
-            visibility: hidden !important;
-            height: 0 !important;
-            width: 0 !important;
-            padding: 0 !important;
-            margin: 0 !important;
-            opacity: 0 !important;
-            pointer-events: none !important;
         }
 
         /* Global Regime & Reference Time: 모바일에서 버튼 텍스트 가로 유지 및 배열 보존 */
