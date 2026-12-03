@@ -1357,7 +1357,24 @@ st.markdown("""
             background-color: #F8FAFC !important;
         }
 
-        /* PC 전용: 1번 스크리너 탭 2:1 세로 분할 레이아웃 (좌 2/3 스크리너, 우 1/3 Q&A) */
+        /* PC 전용: 1번 스크리너 탭 상단 전폭 시황 + 하단 2:1 세로 분할 (좌 2/3 스크리닝, 우 1/3 Q&A) */
+        .st-key-pc_market_overview_banner {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+            border-bottom: 1px solid #CBD5E1 !important;
+            padding-bottom: 10px !important;
+            margin-bottom: 10px !important;
+        }
+        .st-key-pc_market_overview_banner .domestic-metrics-grid {
+            grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+            gap: 8px !important;
+        }
+        .st-key-pc_market_overview_banner .macro-metrics-grid {
+            grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+            gap: 8px !important;
+        }
         .st-key-pc_screener_qa_split,
         .st-key-pc_split_screener_pane,
         .st-key-pc_split_qa_pane {
@@ -1370,7 +1387,7 @@ st.markdown("""
             display: flex !important;
             flex-direction: row !important;
             align-items: stretch !important;
-            min-height: calc(100vh - 150px) !important;
+            min-height: calc(100vh - 280px) !important;
             gap: 16px !important;
             width: 100% !important;
             max-width: 100% !important;
@@ -1397,7 +1414,7 @@ st.markdown("""
             max-width: calc(33.3333% - 8px) !important;
             width: calc(33.3333% - 8px) !important;
             box-sizing: border-box !important;
-            border-left: 1px solid #E2E8F0 !important;
+            border-left: 1px solid #CBD5E1 !important;
             padding-left: 14px !important;
         }
 
@@ -1541,6 +1558,16 @@ st.markdown("""
             font-size: 0.74rem !important;
             padding: 6px 4px !important;
             white-space: nowrap !important;
+        }
+    }
+
+    /* PC 중형 창(769px~1100px): 상단 시황 카드 그리드 줄바꿈 겹침 방지 */
+    @media (min-width: 769px) and (max-width: 1100px) {
+        .st-key-pc_market_overview_banner .domestic-metrics-grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        }
+        .st-key-pc_market_overview_banner .macro-metrics-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
         }
     }
 
@@ -4796,9 +4823,12 @@ else:
 
 
 # =========================================================
-# TAB 1: 시장 전체 익일 상승 후보 & 고확신 스크리너 (PC: 2:1 스크리너 + Q&A 분할)
+# TAB 1: 시장 전체 익일 상승 후보 & 고확신 스크리너 (PC: 상단 전폭 시황 + 하단 2:1 스크리닝/Q&A 분할)
 # =========================================================
 if not is_mobile_client:
+    with tab1.container(key="pc_market_overview_banner"):
+        render_domestic_market_ticker_bar()
+        render_us_market_macro_bar()
     _pc_split_outer = tab1.container(key="pc_screener_qa_split")
     _pc_col_sc, _pc_col_qa = _pc_split_outer.columns([2, 1], gap="medium")
     _tab1_screener_ctx = _pc_col_sc.container(key="pc_split_screener_pane")
@@ -4807,8 +4837,9 @@ else:
     _tab1_screener_ctx = tab1
 
 with _tab1_screener_ctx:
-    render_domestic_market_ticker_bar()
-    render_us_market_macro_bar()
+    if is_mobile_client:
+        render_domestic_market_ticker_bar()
+        render_us_market_macro_bar()
 
     sc_mode_options = [
         "실시간 당일 단타 (5% 익절)",

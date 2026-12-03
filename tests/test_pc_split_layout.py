@@ -94,8 +94,13 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         with open(app_path, "r", encoding="utf-8") as f:
             content = f.read()
 
-        # Verify 2:1 split containers & ratio exist
+        # Verify top full-width market overview + bottom 2:1 split containers & ratio exist
+        self.assertIn('tab1.container(key="pc_market_overview_banner")', content)
         self.assertIn('tab1.container(key="pc_screener_qa_split")', content)
+        self.assertLess(
+            content.index('tab1.container(key="pc_market_overview_banner")'),
+            content.index('tab1.container(key="pc_screener_qa_split")'),
+        )
         self.assertIn('_pc_split_outer.columns([2, 1], gap="medium")', content)
         self.assertIn('_pc_col_sc.container(key="pc_split_screener_pane")', content)
         self.assertIn('_pc_col_qa.container(key="pc_split_qa_pane")', content)
@@ -109,15 +114,17 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertEqual(css_text.count("{"), css_text.count("}"))
 
         mobile_idx = css_text.index("/* Mobile Responsive Optimizations")
-        pc_media_idx = css_text.rindex("@media (min-width: 769px)", 0, mobile_idx)
+        pc_media_idx = css_text.rindex("@media (min-width: 769px) {", 0, mobile_idx)
+        pc_banner_idx = css_text.index(".st-key-pc_market_overview_banner")
         pc_split_idx = css_text.index(".st-key-pc_screener_qa_split")
+        self.assertGreater(pc_banner_idx, pc_media_idx)
         self.assertGreater(pc_split_idx, pc_media_idx)
         self.assertLess(pc_split_idx, mobile_idx)
 
         pc_split_css = css_text[pc_split_idx:mobile_idx]
         self.assertIn("align-items: stretch !important;", pc_split_css)
         self.assertIn("align-self: stretch !important;", pc_split_css)
-        self.assertIn("min-height: calc(100vh - 150px) !important;", pc_split_css)
+        self.assertIn("min-height: calc(100vh - 280px) !important;", pc_split_css)
 
     def test_qa_initial_screen_empty_until_user_action(self):
         app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
