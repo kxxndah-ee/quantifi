@@ -3871,13 +3871,9 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
     curr_meta_name = str(curr_meta.get("name") or curr_target_code)
 
     qa_menus = {
-        "buy": {
-            "label": "지금 사도 되나요?",
-            "q": "지금 사도 되나요? 현재 가격대 진입 적합성과 손익비를 알려줘."
-        },
-        "why": {
-            "label": "왜 급등하나요?",
-            "q": "왜 급등하나요? 핵심 상승 원인과 수급 특징을 설명해줘."
+        "upside": {
+            "label": "현시각 이후 상승률 전망",
+            "q": "현시각 이후 당일 예상 상승률 전망과 목표가·손절가 대응 전략을 알려줘."
         }
     }
 
@@ -3886,8 +3882,8 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
     qa_hist_key = f"qa_hist_{curr_target_code}"
     cache_key = f"qa_ans_cache_{curr_target_code}"
 
-    if qa_active_q_key not in st.session_state:
-        st.session_state[qa_active_q_key] = "buy"
+    if qa_active_q_key not in st.session_state or st.session_state[qa_active_q_key] in ("buy", "why"):
+        st.session_state[qa_active_q_key] = "upside"
     if qa_hist_key not in st.session_state:
         st.session_state[qa_hist_key] = []
     if cache_key not in st.session_state:
@@ -3935,7 +3931,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
         if reset_btn:
             st.session_state[cache_key] = {}
             st.session_state[qa_hist_key] = []
-            st.session_state[qa_active_q_key] = "buy"
+            st.session_state[qa_active_q_key] = "upside"
             st.session_state.pop(qa_active_ans_key, None)
             st.session_state["qa_compared_codes"] = []
             st.session_state["qa_view_mode"] = "stock"
@@ -4047,15 +4043,17 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                     if target_hist_key not in st.session_state:
                         st.session_state[target_hist_key] = []
 
+                    _resolved_q_prompt = qa_menus["upside"]["q"] if is_stock_only else eff_question
                     with st.spinner("수석 애널리스트가 질문 대상 종목의 실시간 퀀트 지표와 답변을 산출 중입니다..."):
                         target_payload = get_stock_factsheet_payload(resolved_code)
                         try:
-                            ans = generate_quant_expert_answer(target_payload, eff_question, chat_history=st.session_state[target_hist_key])
+                            ans = generate_quant_expert_answer(target_payload, _resolved_q_prompt, chat_history=st.session_state[target_hist_key])
                         except Exception as _e:
                             ans = f"분석 답변 생성 중 오류가 발생했습니다: {_e}"
 
                     if is_stock_only:
-                        st.session_state[target_q_key] = "buy"
+                        st.session_state[target_q_key] = "upside"
+                        st.session_state.setdefault(f"qa_ans_cache_{resolved_code}", {})[qa_menus["upside"]["q"]] = ans
                     else:
                         st.session_state[target_q_key] = c_prompt
                     st.session_state[target_ans_key] = ans
@@ -4225,7 +4223,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                         st.session_state["qa_console_target_code"] = c_code
                         st.rerun()
 
-    # 4-1. 종목 팩트시트 헤더 박스 (종목명 옆 가격 + 박스 안에 '지금 사도 되나요?', '왜 급등하나요?' 버튼 함께 배치)
+    # 4-1. 종목 팩트시트 헤더 박스 (종목명 옆 가격 + 박스 안에 '현시각 이후 상승률 전망' 빠른 질문 버튼 배치)
     chg_color = "#DC2626" if change_pct > 0 else ("#2563EB" if change_pct < 0 else "#475569")
     chg_sign = "+" if change_pct > 0 else ""
     diff_val = close - prev_close
@@ -4234,7 +4232,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
     with st.container(border=True):
         _title_html = (
             f"""
-            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px 6px; min-height:2rem; line-height:1.25;">
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px 6px; min-height:2rem; line-height:1.3; margin-bottom:6px;">
                 <span style="font-size:0.76rem; background:#E2E8F0; color:#334155; padding:2px 6px; border-radius:4px; font-weight:700;">{market}</span>
                 <span style="font-size:1.12rem; font-weight:800; color:#0F172A; margin-left:1px;">{name}</span>
                 <span style="font-size:0.82rem; color:#64748B; font-weight:600;">({code})</span>
@@ -4245,7 +4243,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
             """
             if compact_split
             else f"""
-            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:2rem; line-height:1.2;">
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:2rem; line-height:1.25;">
                 <span style="font-size:0.78rem; background:#E2E8F0; color:#334155; padding:2px 7px; border-radius:4px; font-weight:700;">{market}</span>
                 <span style="font-size:1.22rem; font-weight:800; color:#0F172A; margin-left:2px;">{name}</span>
                 <span style="font-size:0.84rem; color:#64748B; font-weight:600;">({code})</span>
@@ -4255,33 +4253,22 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
             </div>
             """
         )
+        is_active_upside = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "upside")
         if compact_split:
             st.markdown(_title_html, unsafe_allow_html=True)
-            hdr_b1, hdr_b2 = st.columns(2, gap="small")
-            with hdr_b1:
-                is_active_buy = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "buy")
-                if st.button(qa_menus["buy"]["label"], key=f"btn_qa_buy_{curr_target_code}", type="primary" if is_active_buy else "secondary", use_container_width=True):
-                    clicked_qa = "buy"
-            with hdr_b2:
-                is_active_why = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "why")
-                if st.button(qa_menus["why"]["label"], key=f"btn_qa_why_{curr_target_code}", type="primary" if is_active_why else "secondary", use_container_width=True):
-                    clicked_qa = "why"
+            if st.button(qa_menus["upside"]["label"], key=f"btn_qa_upside_{curr_target_code}", type="primary" if is_active_upside else "secondary", use_container_width=True):
+                clicked_qa = "upside"
         else:
-            hdr_c1, hdr_b1, hdr_b2 = st.columns([3.8, 1.1, 1.1], gap="small")
+            hdr_c1, hdr_b1 = st.columns([3.8, 1.8], gap="small")
             with hdr_c1:
                 st.markdown(_title_html, unsafe_allow_html=True)
             with hdr_b1:
-                is_active_buy = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "buy")
-                if st.button(qa_menus["buy"]["label"], key=f"btn_qa_buy_{curr_target_code}", type="primary" if is_active_buy else "secondary", use_container_width=True):
-                    clicked_qa = "buy"
-            with hdr_b2:
-                is_active_why = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "why")
-                if st.button(qa_menus["why"]["label"], key=f"btn_qa_why_{curr_target_code}", type="primary" if is_active_why else "secondary", use_container_width=True):
-                    clicked_qa = "why"
+                if st.button(qa_menus["upside"]["label"], key=f"btn_qa_upside_{curr_target_code}", type="primary" if is_active_upside else "secondary", use_container_width=True):
+                    clicked_qa = "upside"
 
         st.markdown(
             f"""
-            <div style="display:flex; gap:{'6px 12px' if compact_split else '16px'}; flex-wrap:wrap; margin-top:4px; font-size:{'0.74rem' if compact_split else '0.78rem'}; color:#475569; border-top:1px dashed #CBD5E1; padding-top:6px; line-height:1.4;">
+            <div style="display:flex; gap:{'6px 12px' if compact_split else '16px'}; flex-wrap:wrap; margin-top:6px; font-size:{'0.74rem' if compact_split else '0.78rem'}; color:#475569; border-top:1px dashed #CBD5E1; padding:6px 0 4px 0; line-height:1.45;">
                 <span>시가: <strong>{open_p:,.0f}원</strong> ({open_pct:+.2f}%)</span>
                 <span>고가: <strong>{high_p:,.0f}원</strong> ({high_pct:+.2f}%)</span>
                 <span>저가: <strong>{low_p:,.0f}원</strong> ({low_pct:+.2f}%)</span>

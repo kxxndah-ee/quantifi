@@ -128,13 +128,16 @@ class TestAnalystTab(unittest.TestCase):
         self.assertIn("qa_custom_form_", tab2_fn_text)
         self.assertIn("질문: <span", tab2_fn_text)
         self.assertNotIn("선택 질문:", tab2_fn_text)
-        self.assertIn("btn_qa_buy_", tab2_fn_text)
-        self.assertIn("btn_qa_why_", tab2_fn_text)
-        # Question Input -> Answer Output -> Stock Header Box (with Quick Buttons inside) -> Core Cards
+        self.assertNotIn("btn_qa_buy_", tab2_fn_text)
+        self.assertNotIn("btn_qa_why_", tab2_fn_text)
+        self.assertNotIn("지금 사도 되나요?", tab2_fn_text)
+        self.assertNotIn("왜 급등하나요?", tab2_fn_text)
+        self.assertIn("btn_qa_upside_", tab2_fn_text)
+        self.assertIn("현시각 이후 상승률 전망", tab2_fn_text)
+        # Question Input -> Answer Output -> Stock Header Box (with Quick Button inside) -> Core Cards
         self.assertLess(tab2_fn_text.index("qa_custom_form_"), tab2_fn_text.index("질문: <span"))
-        self.assertLess(tab2_fn_text.index("질문: <span"), tab2_fn_text.index("btn_qa_buy_"))
-        self.assertLess(tab2_fn_text.index("btn_qa_buy_"), tab2_fn_text.index("btn_qa_why_"))
-        self.assertLess(tab2_fn_text.index("btn_qa_why_"), tab2_fn_text.index("종합 퀀트 스코어"))
+        self.assertLess(tab2_fn_text.index("질문: <span"), tab2_fn_text.index("btn_qa_upside_"))
+        self.assertLess(tab2_fn_text.index("btn_qa_upside_"), tab2_fn_text.index("종합 퀀트 스코어"))
 
     def test_question_first_stock_and_question_extraction(self):
         # 1. Stock name + question
