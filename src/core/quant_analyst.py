@@ -704,7 +704,12 @@ def _built_in_quant_reasoning(
     # 4. 지금 사도 되나요? / 진입 가능 여부 / 추격매수 진단
     elif any(k in q_lower for k in ["사도", "진입", "매수", "추격", "타이밍", "신규", "들어가", "살까", "사볼까", "지금 사"]):
         drawdown20 = _safe_to_float(indicators.get("drawdown20", breakdown.get("drawdown20")), 0.0)
-        is_falling_trend = (ma20 > 0 and close < ma20) or drawdown20 <= -15.0 or score < 50.0
+        is_daytrade_strat = any(k in strategy for k in ["당일단타", "당일 단타", "5% 돌파", "급등주도", "상한가", "5%타겟", "종가배팅"])
+        is_verified_breakout = is_daytrade_strat and score >= 80.0 and candle_support_pct >= 55.0
+        is_falling_trend = (not is_verified_breakout) and ((ma20 > 0 and close < ma20) or drawdown20 <= -15.0 or score < 50.0)
+        dyn_entry = calculate_intraday_dynamic_upside(stock_info)
+        entry_upside_pct = float(dyn_entry["room"])
+        entry_target_p = float(dyn_entry["target_price"])
 
         if "장전" in strategy or "시초가" in strategy:
             risk_badge = " [우수: 장전 시초가 공략 후보]"
@@ -713,24 +718,39 @@ def _built_in_quant_reasoning(
             direct_buy = f"**{name} 지금 매수는 장전 시초가 분할 공략에 적합합니다.** 08:40~09:00 동시호가 적정 갭(+0.5%~+2.5%) 확인 후 09:00 시초가 분할 진입을 권장합니다. (목표가 {tp_price:,.0f}원, 손절가 {sl_price:,.0f}원)"
         elif change_pct >= 18.0 or rsi >= 78.0:
             risk_badge = " [고위험 경고: 추격매수 절대 금지]"
-            verdict = "현재 당일 상승률이 과도하게 높고 단기 과열 구간이므로, 현 위치에서의 불타기 신규 진입은 고점 윗꼬리에 물릴 확률이 68% 이상입니다."
-            action_guide = "장중 급등 직후 첫 번째 15분봉/30분봉 눌림목 지지 반등(시초가 부근 지지)을 반드시 확인한 후 분할 진입하거나 관망을 권장합니다."
-            direct_buy = f"**현재 위치에서 {name} 신규 매수는 [고위험: 추격매수 절대 금지]입니다.** 당일 {change_pct:+.2f}% 급등 및 RSI {rsi:.1f}pt 과열로 상투에 물릴 위험이 68% 이상입니다. 눌림목 지지({support_1:,.0f}원) 확인 전까지 관망하십시오."
+            if is_verified_breakout:
+                verdict = f"스크리너 초강세 돌파 주도주(스코어 {score:.1f}점, 장중 지지력 {candle_support_pct:.0f}%)로 포착되었으나, 이미 당일 {change_pct:+.2f}% 급등 및 RSI {rsi:.1f}pt 단기 과열 구간이므로 일괄 추격매수 시 고점 윗꼬리에 물릴 위험이 높습니다."
+                action_guide = f"시장가 일괄 추격 대신 1차 눌림 지지선(**{support_1:,.0f}원**) 방어를 확인한 뒤 비중 30% 이내로 분할 접근하고, 원칙 손절선(**{sl_price:,.0f}원**, -{sl_pct:.1f}%)을 칼같이 준수하십시오. (현시각 이후 동적 상방 룸 +{entry_upside_pct:.1f}%)"
+                direct_buy = f"**{name}은 스크리너 초강세 주도주이나 현재 위치 일괄 매수는 [고위험: 추격매수 절대 금지]입니다.** 이미 당일 {change_pct:+.2f}% 급등 및 RSI {rsi:.1f}pt 과열권이므로, 1차 눌림 지지선({support_1:,.0f}원) 확인 후 비중 30% 분할 대응만 권장합니다."
+            else:
+                verdict = "현재 당일 상승률이 과도하게 높고 단기 과열 구간이므로, 현 위치에서의 불타기 신규 진입은 고점 윗꼬리에 물릴 확률이 68% 이상입니다."
+                action_guide = "장중 급등 직후 첫 번째 15분봉/30분봉 눌림목 지지 반등(시초가 부근 지지)을 반드시 확인한 후 분할 진입하거나 관망을 권장합니다."
+                direct_buy = f"**현재 위치에서 {name} 신규 매수는 [고위험: 추격매수 절대 금지]입니다.** 당일 {change_pct:+.2f}% 급등 및 RSI {rsi:.1f}pt 과열로 상투에 물릴 위험이 68% 이상입니다. 눌림목 지지({support_1:,.0f}원) 확인 전까지 관망하십시오."
         elif is_falling_trend:
             risk_badge = " [비권장: 20일선 이탈 및 역추세 하락 국면]"
             verdict = f"최근 20일 고점 대비 {drawdown20:.1f}% 하락 중이며 20일 이동평균선({ma20:,.0f}원)을 하향 이탈한 상태입니다. 단기 역추세 조정이 진행 중이므로 신규 매수 진입은 부적합합니다."
             action_guide = f"현재가 {close:,.0f}원에서 섣부른 물타기나 신규 매수를 자제하고, 주가가 20일선({ma20:,.0f}원) 위에 안착하고 바닥 지지 캔들이 형성될 때까지 관망을 강력 권장합니다."
             direct_buy = f"**현재 {name} 신규 매수는 [비권장: 20일선 이탈 및 고점대비 지속 하락] 구간입니다.** 최근 고점 대비 {drawdown20:.1f}% 하락 및 20일선({ma20:,.0f}원) 하회로 추가 낙폭 위험이 높으므로 지지선 안착 확인 전까지 신규 매수를 보류하고 관망하십시오."
         elif change_pct >= 8.0:
-            risk_badge = " [중립: 돌파 추세 분할 진입 가능]"
-            verdict = "거래량이 탄탄하게 받쳐주고 있으나 당일 변동성이 커진 위치입니다."
-            action_guide = f"비중을 30~50%로 축소하여 분할 매수하고, 원칙 손절선인 **{sl_price:,.0f}원 (-{sl_pct:.1f}%)** 이탈 시 즉시 기계적으로 대응할 준비가 되어 있을 때만 진입하세요."
-            direct_buy = f"**{name} 지금 매수는 [중립: 비중 30~50% 축소 분할 진입]만 유효합니다.** 거래량이 뒷받침되나 변동성이 크므로 무리한 몰빵을 금하고, 손절선({sl_price:,.0f}원, -{sl_pct:.1f}%) 준수 조건하에 진입하십시오."
+            if is_verified_breakout:
+                risk_badge = " [당일단타 돌파 유효: 비중 30~50% 분할 진입]"
+                verdict = f"스크리너 당일단타 주도주(스코어 {score:.1f}점, 장중 고가 지지력 {candle_support_pct:.0f}%)로 추가 상방 룸(+{entry_upside_pct:.1f}%, 타겟 약 {entry_target_p:,.0f}원)이 유효합니다. 다만 당일 변동성이 확대된 구간이므로 분할 대응이 필수입니다."
+                action_guide = f"비중 30~50%로 분할 진입 후 +2.0%~+2.5% 구간에서 1차 절반 익절, 목표가 **{tp_price:,.0f}원 (+{tp_pct:.1f}%)** 도달 시 전량 익절하며 **{sl_price:,.0f}원 (-{sl_pct:.1f}%)** 이탈 시 즉시 손절(15:15 당일 청산)하십시오."
+                direct_buy = f"**{name} 지금 매수는 [당일단타 돌파 유효: 비중 30~50% 분할 진입] 구간입니다.** 스크리너 수급 돌파 조건을 충족(현시각 이후 예상 +{entry_upside_pct:.1f}%)하므로 손절선({sl_price:,.0f}원, -{sl_pct:.1f}%) 준수 조건하에 분할 대응을 권장합니다."
+            else:
+                risk_badge = " [중립: 돌파 추세 분할 진입 가능]"
+                verdict = "거래량이 탄탄하게 받쳐주고 있으나 당일 변동성이 커진 위치입니다."
+                action_guide = f"비중을 30~50%로 축소하여 분할 매수하고, 원칙 손절선인 **{sl_price:,.0f}원 (-{sl_pct:.1f}%)** 이탈 시 즉시 기계적으로 대응할 준비가 되어 있을 때만 진입하세요."
+                direct_buy = f"**{name} 지금 매수는 [중립: 비중 30~50% 축소 분할 진입]만 유효합니다.** 거래량이 뒷받침되나 변동성이 크므로 무리한 몰빵을 금하고, 손절선({sl_price:,.0f}원, -{sl_pct:.1f}%) 준수 조건하에 진입하십시오."
         else:
-            risk_badge = " [우수: 안정적 손익비 진입 구간]"
-            verdict = "상승 파동 초입 또는 눌림목 지지 구간으로, 위로는 목표가 공간이 넓고 아래로는 손절폭이 짧아 손익비(Risk/Reward Ratio)가 매우 뛰어납니다."
-            action_guide = f"현재가 **{close:,.0f}원** 기준 즉시 진입이 유효하며, 1차 목표가 **{tp_price:,.0f}원**을 타겟으로 매매를 추천합니다."
-            direct_buy = f"**{name} 지금 매수는 [우수: 안정적 손익비 즉시 진입 유효] 구간입니다.** 현재가({close:,.0f}원) 기준 1차 목표가 {tp_price:,.0f}원(+{tp_pct:.1f}%) 대비 손익비 {rr_ratio:.2f}:1로 기대수익이 높아 분할 매수를 추천합니다."
+            risk_badge = " [우수: 당일단타 즉시 분할 진입 유효]" if is_verified_breakout else " [우수: 안정적 손익비 진입 구간]"
+            verdict = (
+                f"스크리너 당일단타 돌파 조건(스코어 {score:.1f}점, 거래량 {vol_ratio:.1f}배, 장중 지지력 {candle_support_pct:.0f}%)을 충족한 상승 파동 구간으로, 위로는 목표가 공간(현시각 이후 예상 +{entry_upside_pct:.1f}%)이 열려 있고 손익비({rr_ratio:.2f}:1)가 우수합니다."
+                if is_verified_breakout else
+                "상승 파동 초입 또는 눌림목 지지 구간으로, 위로는 목표가 공간이 넓고 아래로는 손절폭이 짧아 손익비(Risk/Reward Ratio)가 매우 뛰어납니다."
+            )
+            action_guide = f"현재가 **{close:,.0f}원** 기준 분할 진입이 유효하며, 1차 목표가 **{tp_price:,.0f}원 (+{tp_pct:.1f}%)** (현시각 동적 타겟 약 **{entry_target_p:,.0f}원**) 도달 시 익절, **{sl_price:,.0f}원 (-{sl_pct:.1f}%)** 이탈 시 즉시 손절로 대응하세요."
+            direct_buy = f"**{name} 지금 매수는 [{risk_badge.strip(' []')}] 구간입니다.** 현재가({close:,.0f}원) 기준 1차 목표가 {tp_price:,.0f}원(+{tp_pct:.1f}%, 현시각 이후 예상 +{entry_upside_pct:.1f}%) 대비 손익비 {rr_ratio:.2f}:1로 분할 매수를 추천합니다."
 
         ans = f"""> **[수석 애널리스트 핵심 직답]**: {direct_buy}
 
@@ -1229,14 +1249,15 @@ def _built_in_quant_reasoning(
         q_words = [w for w in re.findall(r'[가-힣a-zA-Z0-9]+', q_clean) if len(w) >= 2 and w not in ["어떻게", "있나요", "인가요", "해주세요", "알려줘", "궁금", "생각"]]
         topic_summary = ", ".join(q_words[:3]) if q_words else "단기 주가 및 수급 방향성"
 
-        if score >= 75.0:
+        is_active_breakout_q = (score >= 75.0) or (est_val_eok >= 200.0 and change_pct >= 3.0 and candle_support_pct >= 60.0)
+        if is_active_breakout_q:
             outlook_verdict = f"상방 모멘텀 우위 (종합 퀀트 스코어 {score:.1f}점 · 오후 탄력 {aft_score:.1f}점 · {label})"
             custom_direct = (
                 f"**{name}에 대한 퀀트 종합 판정은 [{outlook_verdict}]입니다.** "
                 f"질문하신 '{topic_summary}' 이슈와 관련하여, 현재가 {close:,.0f}원({change_pct:+.2f}%)은 1차 지지선({support_1:,.0f}원)의 하방 경직성을 확보한 상태이므로 "
                 f"1차 목표가 {tp_price:,.0f}원(+{tp_pct:.1f}%), 원칙 손절가 {sl_price:,.0f}원(-{sl_pct:.1f}%)의 손익비 {rr_ratio:.2f}:1 구조로 분할 대응하십시오."
             )
-        elif score >= 60.0:
+        elif score >= 60.0 or (est_val_eok >= 150.0 and change_pct >= 2.0):
             outlook_verdict = f"중립~완만한 상방 우위 (종합 퀀트 스코어 {score:.1f}점 · 오후 탄력 {aft_score:.1f}점 · {label})"
             custom_direct = (
                 f"**{name}에 대한 퀀트 종합 판정은 [{outlook_verdict}]입니다.** "
@@ -1280,6 +1301,16 @@ def _built_in_quant_reasoning(
         usdkrw = us_m.get("usdkrw_rate", 1340.0)
         action_g = us_m.get("action_guide", "")
         sec_note = get_sector_macro_note(sector, us_m)
+
+        try:
+            from src.database.models import get_now_kst
+            _now_macro = get_now_kst()
+            _is_after_open_settle = (_now_macro.hour >= 10 or (_now_macro.hour == 9 and _now_macro.minute >= 30))
+        except Exception:
+            _is_after_open_settle = False
+
+        if regime == "경계" and _is_after_open_settle and score >= 80.0:
+            action_g = "장 초반 지수 경계 구간은 경과하였으며, 현재는 개별 거래대금 주도주 위주 선별 분할 대응 및 원칙 손절선 엄수 구간입니다."
 
         ans += f"\n\n**[글로벌 미장 연동 점검 ({regime} 국면)]**\n"
         ans += f"- **전일 미장 지표**: 나스닥 **{nasdaq_pct:+.2f}%** | 필라델피아 반도체(SOXX) **{soxx_pct:+.2f}%** | 환율 **{usdkrw:,.1f}원**\n"
@@ -1755,6 +1786,26 @@ def build_stock_quant_snapshot(code: str) -> Dict[str, Any]:
             evaluate_sniper_candidate,
         )
         df = fetch_ohlcv(clean_code)
+        # Inject today's live intraday bar into df so backend Q&A evaluates the exact same live candle as Screener
+        if df is not None and not df.empty and close > 0 and volume > 0:
+            try:
+                import pandas as _pd
+                from src.database.models import get_now_kst
+                _now_snap = get_now_kst()
+                if _now_snap.weekday() < 5 and _now_snap.hour >= 9:
+                    _live_dt = _pd.to_datetime(p_info.get("date") or _now_snap.strftime("%Y-%m-%d"))
+                    _df_bar = _pd.DataFrame([{
+                        "Open": open_p if open_p > 0 else close,
+                        "High": high_p if high_p > 0 else close,
+                        "Low": low_p if low_p > 0 else close,
+                        "Close": close,
+                        "Volume": volume,
+                        "Change": change_pct / 100.0,
+                    }], index=[_live_dt])
+                    df = df[df.index.strftime("%Y-%m-%d") != _live_dt.strftime("%Y-%m-%d")]
+                    df = _pd.concat([df, _df_bar]).sort_index()
+            except Exception:
+                pass
         if df is not None and not df.empty and len(df) >= 20:
             s_info = evaluate_stock_latest(df)
             if s_info:
@@ -1766,7 +1817,13 @@ def build_stock_quant_snapshot(code: str) -> Dict[str, Any]:
                 indicators = s_info.get("indicators") or {}
 
             # Align score/label with high-winrate breakout strategies when qualified
-            dt_res = evaluate_intraday_daytrade_candidate(df, None, min_today_val_krw=10_000_000_000)
+            dt_res = evaluate_intraday_daytrade_candidate(
+                df,
+                None,
+                min_today_val_krw=10_000_000_000,
+                min_intraday_gain=2.5,
+                max_intraday_gain=12.0,
+            )
             s5_res = evaluate_5pct_surge_candidate(df, None, min_today_val_krw=10_000_000_000, min_day_return=8.0)
             cb_res = evaluate_closing_bet_candidate(df, None, min_today_val_krw=10_000_000_000)
             snp_res = evaluate_sniper_candidate(df, None, min_daily_val_krw=5_000_000_000)

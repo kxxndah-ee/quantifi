@@ -218,6 +218,41 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         self.assertEqual(r_up[0]["code"], "100790")
         self.assertGreater(r_up[0]["expected_upside_pct"], r_up[1]["expected_upside_pct"])
 
+    def test_daytrade_screener_candidate_no_chase_contradiction_in_qa(self):
+        """Verified Screener Daytrade +5% candidate must not receive contradictory 'avoid chase / weak liquidity' in Q&A."""
+        dt_stock = {
+            "code": "123456",
+            "name": "단타주도주",
+            "market": "KOSDAQ",
+            "sector": "로봇/AI",
+            "close": 24000.0,
+            "prev_close": 21900.0,
+            "open": 22300.0,
+            "high": 24200.0,
+            "low": 22200.0,
+            "change_pct": 9.59,
+            "volume": 2500000,
+            "est_trading_val_krw": 60_000_000_000.0,
+            "score": 92.5,
+            "label": "강세(당일단타)",
+            "strategy_tag": "당일단타 (당일 +5%)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 3.4,
+            "rsi": 66.0,
+            "ma_status": "장중 수급폭발 돌파",
+            "breakdown": {"rsi_val": 66.0, "vol_ratio": 3.4, "ma_status": "장중 수급폭발 돌파", "bb_pct": 0.82},
+            "indicators": {"ma20": 24500.0, "drawdown20": -5.0},
+        }
+        ans_buy = generate_quant_expert_answer(dt_stock, "지금 사도 되나요?")
+        self.assertIn("당일단타 돌파 유효", ans_buy)
+        self.assertNotIn("20일선 이탈", ans_buy)
+        self.assertNotIn("무리한 추격매수를 지양", ans_buy)
+
+        ans_general = generate_quant_expert_answer(dt_stock, "오늘 흐름 어떨까요?")
+        self.assertIn("상방 모멘텀 우위", ans_general)
+        self.assertNotIn("무리한 추격매수를 지양", ans_general)
+
     def test_app_screener_multi_select_and_sync_wiring(self):
         app_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py")
         with open(app_path, "r", encoding="utf-8") as f:
@@ -228,6 +263,7 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         self.assertIn("복수 선택 종목 — 현시각 이후 상승전망 자동 비교", content)
         self.assertIn("rank_stocks_for_intraday_upside(sel_stock_dicts", content)
         self.assertIn('sc_df = st.session_state.get("screener_results")', content)
+        self.assertIn("df_live_bar = pd.DataFrame", content)
 
 
 if __name__ == "__main__":

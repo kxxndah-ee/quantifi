@@ -2745,6 +2745,21 @@ def _get_stock_factsheet_payload_cached(code: str) -> Dict[str, Any]:
     df = None
     try:
         df = fetch_ohlcv(clean_code)
+        # Inject/refresh today's live intraday bar so Q&A evaluates the exact same live candle as Screener
+        if df is not None and not df.empty and close > 0 and volume > 0:
+            now_kst_live = get_now_kst()
+            if now_kst_live.weekday() < 5 and now_kst_live.hour >= 9:
+                live_dt = pd.to_datetime(date_str or now_kst_live.strftime("%Y-%m-%d"))
+                df_live_bar = pd.DataFrame([{
+                    "Open": open_p if open_p > 0 else close,
+                    "High": high_p if high_p > 0 else close,
+                    "Low": low_p if low_p > 0 else close,
+                    "Close": close,
+                    "Volume": volume,
+                    "Change": change_pct / 100.0,
+                }], index=[live_dt])
+                df = df[df.index.strftime("%Y-%m-%d") != live_dt.strftime("%Y-%m-%d")]
+                df = pd.concat([df, df_live_bar]).sort_index()
     except Exception as e:
         logger.warning(f"Failed to fetch OHLCV for {clean_code}: {e}")
 
@@ -2789,7 +2804,13 @@ def _get_stock_factsheet_payload_cached(code: str) -> Dict[str, Any]:
 
     if df is not None and not df.empty and len(df) >= 20:
         try:
-            dt_res = evaluate_intraday_daytrade_candidate(df, None, min_today_val_krw=10_000_000_000)
+            dt_res = evaluate_intraday_daytrade_candidate(
+                df,
+                None,
+                min_today_val_krw=10_000_000_000,
+                min_intraday_gain=2.5,
+                max_intraday_gain=12.0,
+            )
             if dt_res:
                 is_daytrade = True
             s5_res = evaluate_5pct_surge_candidate(df, None, min_today_val_krw=10_000_000_000, min_day_return=8.0)
