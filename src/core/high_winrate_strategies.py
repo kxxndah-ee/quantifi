@@ -126,10 +126,17 @@ def evaluate_sniper_candidate(
     tp_pct = 3.0
     sl_pct = 2.0
 
+    # Continuous differentiated score (80.0 ~ 96.5) based on support proximity, volume, RSI health, liquidity
+    disp_pts = max(0.0, 5.0 - abs(disparity - 100.5) * 1.4)
+    vol_pts = min(4.5, max(0.0, (vol_ratio - 1.2) * 2.5))
+    rsi_pts = max(0.0, 3.0 - abs(rsi - 57.0) * 0.25)
+    val_pts = min(3.5, (avg_val / 1e8) / 300.0)
+    score_val = round(min(96.5, max(80.0, 80.5 + disp_pts + vol_pts + rsi_pts + val_pts)), 1)
+
     return {
         "strategy": "SNIPER",
         "name_tag": "스나이퍼 고확신 (80% 승률 타겟)",
-        "score": 92.0,
+        "score": score_val,
         "label": "강세(스나이퍼)",
         "tp_pct": tp_pct,
         "sl_pct": sl_pct,
@@ -215,7 +222,16 @@ def evaluate_closing_bet_candidate(
     is_limit_up = (day_return >= 28.5 or close_p >= prev_close * 1.295)
     is_super_breakout = (day_return >= 15.0 or today_val >= 80_000_000_000)
 
-    score_val = 98.0 if is_limit_up else (97.0 if is_super_breakout else 95.0)
+    if is_limit_up:
+        score_val = 98.0
+    elif is_super_breakout:
+        score_val = round(min(97.8, 97.0 + min(0.8, max(0.0, (high_close_ratio - 0.70) * 1.5) + (today_val / 1e8) / 4000.0)), 1)
+    else:
+        hc_pts = max(0.0, (high_close_ratio - 0.70) * 20.0)
+        val_pts = min(4.5, (today_val / 1e8) / 250.0)
+        ret_pts = min(4.0, max(0.0, (day_return - 3.0) * 0.35))
+        score_val = round(min(96.5, max(82.0, 82.0 + hc_pts + val_pts + ret_pts)), 1)
+
     label_val = "초강세(상한가종배)" if is_limit_up else ("초강세(주도종배)" if is_super_breakout else "강세(종가배팅)")
     tag_val = "주도주 상한가 종가배팅 (익일 갭수익 공략)" if is_limit_up else "주도주 종가배팅 (익일 갭수익 공략)"
     candle_desc = "상한가 잔량 유지 초대형 거래대금 고가마감" if is_limit_up else ("초대형 주도 거래대금 장대양봉 고가마감" if is_super_breakout else "거래대금 폭발 장대양봉 고가마감")
@@ -366,7 +382,16 @@ def evaluate_5pct_surge_candidate(
     is_limit_up = (day_return >= 28.5 or close_p >= prev_close * 1.295)
     is_super_breakout = (day_return >= 18.0 or today_val >= 80_000_000_000)
 
-    score_val = 98.0 if is_limit_up else (97.0 if is_super_breakout else 96.0)
+    if is_limit_up:
+        score_val = 98.0
+    elif is_super_breakout:
+        score_val = round(min(97.8, 97.0 + min(0.8, max(0.0, (high_close_ratio - 0.70) * 1.5) + (today_val / 1e8) / 4000.0)), 1)
+    else:
+        hc_pts = max(0.0, (high_close_ratio - 0.70) * 18.0)
+        val_pts = min(4.5, (today_val / 1e8) / 300.0)
+        ret_pts = min(3.5, max(0.0, (day_return - min_day_return) * 0.3))
+        score_val = round(min(96.8, max(83.5, 83.5 + hc_pts + val_pts + ret_pts)), 1)
+
     label_val = "초강세(상한가타겟)" if is_limit_up else ("초강세(주도타겟)" if is_super_breakout else "초강세(5%타겟)")
     candle_desc = "초대형 거래대금 상한가 잔량 유지 마루보즈" if is_limit_up else "초대형 거래대금 돌파/상한가 마루보즈"
 
@@ -551,7 +576,11 @@ def evaluate_intraday_daytrade_candidate(
     else:
         target_tp_price = round(min(close_p * 1.05, limit_ceiling))
         target_sl_price = round(close_p * 0.975)
-        score_val = 95.0
+        supp_pts = max(0.0, (support_ratio - 0.50) * 14.0)
+        vol_pts = min(4.5, max(0.0, (vol_ratio_vs_prev - 0.50) * 1.5))
+        val_pts = min(3.0, (today_val / 1e8) / 400.0)
+        room_pts = 1.5 if room_to_limit >= 12.0 else (0.5 if room_to_limit >= 6.0 else -1.5)
+        score_val = round(min(96.5, max(81.0, 81.0 + supp_pts + vol_pts + val_pts + room_pts)), 1)
         label_val = "강세(당일단타)"
         tag_val = "실시간 당일단타 (당일 +5% 돌파)"
         candle_type_desc = "수급 폭발 장중 시초가 돌파봉"

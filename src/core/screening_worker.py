@@ -19,13 +19,14 @@ from src.collectors.market_data import (
     get_last_completed_trading_day
 )
 from src.collectors.krx_universe import get_universe
-from src.core.scoring import evaluate_stock_latest
+from src.core.scoring import evaluate_stock_latest, calculate_rsi
 from src.core.high_winrate_strategies import (
     evaluate_sniper_candidate,
     evaluate_closing_bet_candidate,
     evaluate_5pct_surge_candidate,
     evaluate_intraday_daytrade_candidate
 )
+from src.core.quant_analyst import calculate_intraday_dynamic_upside, _compute_complex_quant_metrics
 
 
 def _fetch_live_market_leader_codes(target_market: str = "ALL") -> List[str]:
@@ -74,6 +75,51 @@ def _fetch_live_market_leader_codes(target_market: str = "ALL") -> List[str]:
     return list(dict.fromkeys(surging_codes + high_val_codes))
 
 
+def _enrich_screener_candidate(
+    cand: Optional[Dict[str, Any]],
+    df_stock: Optional[pd.DataFrame],
+    prev_p: float,
+    now_dt: datetime
+) -> Optional[Dict[str, Any]]:
+    """
+    Enriches a screened candidate with real RSI(14), prev_close, and unified intraday expected upside metrics
+    computed by the exact same engine used in Q&A Tab so sorting and Q&A comparative ranking stay 100% aligned.
+    """
+    if not cand:
+        return None
+
+    try:
+        cand["prev_close"] = float(prev_p) if prev_p and prev_p > 0 else float(cand.get("close") or 0.0)
+        cand["est_trading_val_krw"] = float(cand.get("close") or 0.0) * float(cand.get("volume") or 0.0)
+
+        # Compute real RSI(14) from OHLCV history instead of static placeholder values
+        if df_stock is not None and not df_stock.empty and len(df_stock) >= 15 and "Close" in df_stock.columns:
+            rsi_series = calculate_rsi(df_stock["Close"], 14)
+            if rsi_series is not None and not rsi_series.empty:
+                real_rsi = float(rsi_series.iloc[-1])
+                if not pd.isna(real_rsi) and 0.0 < real_rsi < 100.0:
+                    cand["rsi"] = round(real_rsi, 1)
+                    if isinstance(cand.get("breakdown"), dict):
+                        cand["breakdown"]["rsi_val"] = round(real_rsi, 1)
+
+        # Compute unified real-time expected upside & intraday momentum (Single Source of Truth with Q&A)
+        dyn = calculate_intraday_dynamic_upside(cand, current_dt=now_dt)
+        cm = _compute_complex_quant_metrics(cand, question="당일 현시각 이후 예상 상승률", current_dt=now_dt)
+        cand["expected_upside_pct"] = float(dyn["room"])
+        cand["expected_target_price"] = float(dyn["target_price"])
+        cand["max_circuit_room"] = float(dyn["max_circuit_room"])
+        cand["candle_support_pct"] = float(dyn["candle_support_pct"])
+        cand["afternoon_score"] = float(cm["afternoon_score"])
+    except Exception:
+        cand.setdefault("expected_upside_pct", 0.0)
+        cand.setdefault("expected_target_price", float(cand.get("close") or 0.0))
+        cand.setdefault("max_circuit_room", 30.0)
+        cand.setdefault("candle_support_pct", 50.0)
+        cand.setdefault("afternoon_score", float(cand.get("score") or 50.0))
+
+    return cand
+
+
 def _evaluate_single_stock(
     row: pd.Series,
     realtime_quotes: Dict[str, Dict[str, Any]],
@@ -83,6 +129,39 @@ def _evaluate_single_stock(
     sc_mode: str,
     bm_ohlcv: Optional[pd.DataFrame],
     params: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    meta_out: Dict[str, Any] = {}
+    cand = _evaluate_single_stock_raw(
+        row=row,
+        realtime_quotes=realtime_quotes,
+        now_dt=now_dt,
+        today_str=today_str,
+        last_trading_day_str=last_trading_day_str,
+        sc_mode=sc_mode,
+        bm_ohlcv=bm_ohlcv,
+        params=params,
+        _meta=meta_out,
+    )
+    if not cand:
+        return None
+    return _enrich_screener_candidate(
+        cand,
+        meta_out.get("df_stock"),
+        float(meta_out.get("prev_p") or 0.0),
+        now_dt,
+    )
+
+
+def _evaluate_single_stock_raw(
+    row: pd.Series,
+    realtime_quotes: Dict[str, Dict[str, Any]],
+    now_dt: datetime,
+    today_str: str,
+    last_trading_day_str: str,
+    sc_mode: str,
+    bm_ohlcv: Optional[pd.DataFrame],
+    params: Dict[str, Any],
+    _meta: Optional[Dict[str, Any]] = None
 ) -> Optional[Dict[str, Any]]:
     code = row["code"]
     name = row["name"]
@@ -177,6 +256,10 @@ def _evaluate_single_stock(
         min_bars = 1 if ("당일 단타" in sc_mode or "5% 급등" in sc_mode or "종가배팅" in sc_mode) else 20
         if df_stock.empty or len(df_stock) < min_bars:
             return None
+
+        if _meta is not None:
+            _meta["df_stock"] = df_stock
+            _meta["prev_p"] = prev_p
 
         try:
             last_bar_dt = df_stock.index[-1]
@@ -950,7 +1033,8 @@ class ScreeningWorker:
             # 5. Finalize results
             df_screened = pd.DataFrame(screened_results)
             if not df_screened.empty:
-                df_screened = df_screened.sort_values("score", ascending=False).reset_index(drop=True)
+                sort_cols = [c for c in ["score", "expected_upside_pct", "afternoon_score"] if c in df_screened.columns]
+                df_screened = df_screened.sort_values(sort_cols, ascending=[False] * len(sort_cols)).reset_index(drop=True)
 
             with self._lock:
                 if self._task_id == task_id:

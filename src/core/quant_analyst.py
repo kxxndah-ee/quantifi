@@ -1298,7 +1298,11 @@ def _built_in_quant_reasoning(
     return ans
 
 
-def _compute_complex_quant_metrics(stock_info: Dict[str, Any], question: str = "") -> Dict[str, Any]:
+def _compute_complex_quant_metrics(
+    stock_info: Dict[str, Any],
+    question: str = "",
+    current_dt: Optional[datetime] = None
+) -> Dict[str, Any]:
     """Computes multi-dimensional quant metrics for comparative and complex scenario analysis."""
     name = str(stock_info.get("name") or "해당 종목")
     code = str(stock_info.get("code") or "")
@@ -1337,6 +1341,14 @@ def _compute_complex_quant_metrics(stock_info: Dict[str, Any], question: str = "
     est_val_krw = _safe_to_float(stock_info.get("est_trading_val_krw"), close * volume)
     est_val_eok = est_val_krw / 100_000_000.0 if est_val_krw > 0 else 0.0
 
+    # Real-time time-decay-adjusted expected intraday upside (Single Source of Truth)
+    dyn_upside = calculate_intraday_dynamic_upside(stock_info, current_dt=current_dt)
+    expected_upside_pct = float(dyn_upside["room"])
+    expected_target_price = float(dyn_upside["target_price"])
+    max_circuit_room = float(dyn_upside["max_circuit_room"])
+    time_label = str(dyn_upside["time_label"])
+    is_limit_near = bool(dyn_upside["is_limit_near"])
+
     # 1. 오후장 상승 가능성 점수 (0~100): 고점 지지력(35) + 거래량/수급(25) + 장중 양봉 탄력(20) + 퀀트/RSI 적정성(20)
     support_comp = candle_support_pct * 0.35
     vol_comp = min(25.0, vol_ratio * 11.0)
@@ -1366,8 +1378,9 @@ def _compute_complex_quant_metrics(stock_info: Dict[str, Any], question: str = "
         1
     )
 
-    # 5. 종합 상승 우위 점수 (0~100)
-    composite_score = round(score * 0.45 + afternoon_score * 0.30 + safety_score * 0.25, 1)
+    # 5. 종합 상승 우위 점수 (0~100) — aligned with both screener score and expected intraday upside
+    upside_bonus = min(10.0, expected_upside_pct * 1.5)
+    composite_score = round(min(99.0, score * 0.50 + afternoon_score * 0.25 + safety_score * 0.15 + upside_bonus), 1)
 
     # Factor in US market sector impact
     try:
@@ -1385,16 +1398,32 @@ def _compute_complex_quant_metrics(stock_info: Dict[str, Any], question: str = "
         pass
 
     q_low = (question or "").lower()
-    if any(k in q_low for k in ["오후", "오후장", "장후반", "종가", "마감", "동시호가"]):
+    is_afternoon_intent = any(k in q_low for k in ["오후", "오후장", "장후반", "종가", "마감", "동시호가"])
+    is_morning_intent = any(k in q_low for k in ["오전", "시초", "시초가", "내일", "익일"])
+    is_supply_intent = any(k in q_low for k in ["수급", "거래량", "거래대금", "세력", "외인", "기관"])
+    is_safety_intent = any(k in q_low for k in ["안전", "리스크", "방어", "손익비", "손절"])
+    is_intraday_upside_intent = any(
+        k in q_low for k in [
+            "당일", "오늘", "현시각", "상승률", "상승율", "예상 상승", "가장 많이 오를",
+            "많이 오를", "제일 오를", "추가 상승", "상승 여력", "상승여력", "최대 상승", "가장 높"
+        ]
+    )
+
+    target_metric_unit = "점"
+    if is_afternoon_intent:
         target_metric_label = "오후장 상승 가능성 점수"
         target_metric_val = afternoon_score
-    elif any(k in q_low for k in ["오전", "시초", "시초가", "내일", "익일"]):
+    elif is_intraday_upside_intent and not is_morning_intent:
+        target_metric_label = "당일 예상 상승률 (현시각 이후)"
+        target_metric_val = expected_upside_pct
+        target_metric_unit = "%"
+    elif is_morning_intent:
         target_metric_label = "익일 시초·오전장 상승 가능성 점수"
         target_metric_val = morning_score
-    elif any(k in q_low for k in ["수급", "거래량", "거래대금", "세력", "외인", "기관"]):
+    elif is_supply_intent:
         target_metric_label = "실시간 수급·거래량 강도 점수"
         target_metric_val = supply_score
-    elif any(k in q_low for k in ["안전", "리스크", "방어", "손익비", "손절"]):
+    elif is_safety_intent:
         target_metric_label = "손익비·하방 안전도 점수"
         target_metric_val = safety_score
     else:
@@ -1430,6 +1459,11 @@ def _compute_complex_quant_metrics(stock_info: Dict[str, Any], question: str = "
         "pivot_price": pivot_price,
         "support_1": support_1,
         "resist_1": resist_1,
+        "expected_upside_pct": expected_upside_pct,
+        "expected_target_price": expected_target_price,
+        "max_circuit_room": max_circuit_room,
+        "time_label": time_label,
+        "is_limit_near": is_limit_near,
         "afternoon_score": afternoon_score,
         "morning_score": morning_score,
         "supply_score": supply_score,
@@ -1437,7 +1471,56 @@ def _compute_complex_quant_metrics(stock_info: Dict[str, Any], question: str = "
         "composite_score": composite_score,
         "target_metric_label": target_metric_label,
         "target_metric_val": target_metric_val,
+        "target_metric_unit": target_metric_unit,
     }
+
+
+def rank_stocks_for_intraday_upside(
+    stocks: List[Dict[str, Any]],
+    question: str = "당일 현시각 이후 가장 많이 오를 예상 종목",
+    current_dt: Optional[datetime] = None
+) -> List[Dict[str, Any]]:
+    """
+    Single Source of Truth ranking engine shared by Screener multi-select comparison and Q&A Tab.
+    Guarantees 100% consistent winner selection and ordering across both tabs.
+    """
+    if not stocks:
+        return []
+
+    enriched = []
+    for s in stocks:
+        m = _compute_complex_quant_metrics(s, question=question, current_dt=current_dt)
+        m["raw_stock"] = s
+        enriched.append(m)
+
+    if enriched and enriched[0].get("target_metric_unit") == "%":
+        ranked = sorted(
+            enriched,
+            key=lambda m: (
+                m["expected_upside_pct"],
+                m["score"],
+                m["afternoon_score"],
+                m["candle_support_pct"],
+                m["vol_ratio"],
+            ),
+            reverse=True
+        )
+    else:
+        ranked = sorted(
+            enriched,
+            key=lambda m: (
+                m["target_metric_val"],
+                m["expected_upside_pct"],
+                m["score"],
+                m["candle_support_pct"],
+                m["vol_ratio"],
+            ),
+            reverse=True
+        )
+
+    for idx, m in enumerate(ranked, start=1):
+        m["rank"] = idx
+    return ranked
 
 
 def _built_in_multi_stock_comparative_reasoning(
@@ -1448,26 +1531,34 @@ def _built_in_multi_stock_comparative_reasoning(
 ) -> str:
     """
     Compares 2 or more stocks quantitatively based on the user's specific question intent
-    (e.g., 'HLB와 삼성전자 중 오후에 상승 가능성이 더 높은 종목은?') and determines a clear winner.
+    (e.g., 'HLB와 삼성전자 중 오후에 상승 가능성이 더 높은 종목은?' or '당일 가장 많이 오를 종목은?')
+    and determines a clear winner using the unified ranking engine.
     """
     q_clean = (question or "").strip()
-    metrics_list = [_compute_complex_quant_metrics(s, q_clean) for s in stocks]
-    # Sort descending by target_metric_val, then score, then candle_support_pct
-    ranked = sorted(
-        metrics_list,
-        key=lambda m: (m["target_metric_val"], m["score"], m["candle_support_pct"], m["vol_ratio"]),
-        reverse=True
-    )
+    ranked = rank_stocks_for_intraday_upside(stocks, question=q_clean)
+    if not ranked:
+        return "비교할 종목 데이터가 없습니다."
 
     winner = ranked[0]
     runner = ranked[1] if len(ranked) > 1 else ranked[0]
     metric_label = winner["target_metric_label"]
+    metric_unit = winner.get("target_metric_unit", "점")
+    is_pct_metric = (metric_unit == "%")
     score_gap = winner["target_metric_val"] - runner["target_metric_val"]
 
-    names_joined = " vs ".join(f"{m['name']}({m['code']})" for m in metrics_list)
+    def _fmt_metric(val: float) -> str:
+        return f"+{val:.1f}%" if is_pct_metric else f"{val:.1f}점"
+
+    gap_str = f"+{score_gap:.1f}%p" if is_pct_metric else f"+{score_gap:.1f}점"
+
+    names_joined = " vs ".join(f"{m['name']}({m['code']})" for m in ranked)
 
     # Build comparison reasons
     reasons = []
+    if winner["expected_upside_pct"] >= runner["expected_upside_pct"]:
+        reasons.append(
+            f"현시각 이후 동적 예상 상승률이 **{winner['name']} +{winner['expected_upside_pct']:.1f}%(목표 약 {winner['expected_target_price']:,.0f}원)** vs **{runner['name']} +{runner['expected_upside_pct']:.1f}%(목표 약 {runner['expected_target_price']:,.0f}원)**로, 상한가 잔여 룸(**+{winner['max_circuit_room']:.1f}%**)과 잔여시간 대비 추가 상승 탄력이 가장 높습니다"
+        )
     if winner["candle_support_pct"] >= runner["candle_support_pct"]:
         reasons.append(
             f"장중 고가 지지력(캔들 실체)이 **{winner['name']} {winner['candle_support_pct']:.1f}%** vs **{runner['name']} {runner['candle_support_pct']:.1f}%**로, 장중 매물 소화 및 하방 지지력이 더 견고합니다"
@@ -1485,59 +1576,76 @@ def _built_in_multi_stock_comparative_reasoning(
             f"손익비(**{winner['rr_ratio']:.2f}:1**) 및 RSI(**{winner['rsi']:.1f}pt**) 기술적 균형도에서 **{winner['name']}**이(가) 상대적 우위를 점하고 있습니다"
         )
 
-    # Markdown table rows for all compared stocks
-    col_headers = " | ".join(f"**{m['name']} ({m['code']})**" for m in metrics_list)
-    sep_cols = " | ".join(":---:" for _ in metrics_list)
+    # Markdown table rows ordered by rank (#1 first!)
+    col_headers = " | ".join(f"**{m['rank']}위 {m['name']} ({m['code']})**" for m in ranked)
+    sep_cols = " | ".join(":---:" for _ in ranked)
 
-    row_price = " | ".join(f"**{m['close']:,.0f}원** ({m['change_pct']:+.2f}%)" for m in metrics_list)
+    row_price = " | ".join(f"**{m['close']:,.0f}원** ({m['change_pct']:+.2f}%)" for m in ranked)
+    row_upside = " | ".join(
+        f"**+{m['expected_upside_pct']:.1f}%** (약 {m['expected_target_price']:,.0f}원)" + (" (1위)" if m["code"] == winner["code"] else "")
+        for m in ranked
+    )
     row_target_m = " | ".join(
-        f"**{m['target_metric_val']:.1f}점**" + (" (1위 우위)" if m["code"] == winner["code"] else "")
-        for m in metrics_list
+        f"**{_fmt_metric(m['target_metric_val'])}**" + (" (1위 우위)" if m["code"] == winner["code"] else "")
+        for m in ranked
     )
     second_metric_label = "익일 시초·오전장 탄력 점수" if metric_label == "오후장 상승 가능성 점수" else "오후장 상승 가능성 점수"
     second_metric_key = "morning_score" if metric_label == "오후장 상승 가능성 점수" else "afternoon_score"
-    row_second_m = " | ".join(f"**{m[second_metric_key]:.1f}점**" for m in metrics_list)
-    row_quant = " | ".join(f"**{m['score']:.1f}점** ({m['label']})" for m in metrics_list)
-    row_candle = " | ".join(f"**{m['candle_support_pct']:.1f}%** (시초비 {m['intraday_chg_pct']:+.2f}%)" for m in metrics_list)
-    row_vol = " | ".join(f"**{m['vol_ratio']:.2f}배** (약 {m['est_val_eok']:,.0f}억)" for m in metrics_list)
-    row_tech = " | ".join(f"RSI **{m['rsi']:.1f}pt** · {m['ma_status']}" for m in metrics_list)
+    row_second_m = " | ".join(f"**{m[second_metric_key]:.1f}점**" for m in ranked)
+    row_quant = " | ".join(f"**{m['score']:.1f}점** ({m['label']})" for m in ranked)
+    row_candle = " | ".join(f"**{m['candle_support_pct']:.1f}%** (시초비 {m['intraday_chg_pct']:+.2f}%)" for m in ranked)
+    row_vol = " | ".join(f"**{m['vol_ratio']:.2f}배** (약 {m['est_val_eok']:,.0f}억)" for m in ranked)
+    row_tech = " | ".join(f"RSI **{m['rsi']:.1f}pt** · {m['ma_status']}" for m in ranked)
     row_tpsl = " | ".join(
         f"**{m['tp_price']:,.0f}원**(+{m['tp_pct']:.1f}%) / **{m['sl_price']:,.0f}원**(-{m['sl_pct']:.1f}%) [R/R {m['rr_ratio']:.2f}]"
-        for m in metrics_list
+        for m in ranked
     )
 
     reason_bullets = "\n".join(f"- {r}." for r in reasons)
 
     per_stock_guides = []
-    for idx, m in enumerate(ranked, start=1):
-        rank_tag = "최우선 공략 1위" if idx == 1 else f"비교 후순위 ({idx}위)"
+    for m in ranked:
+        rank_tag = "최우선 공략 1위" if m["rank"] == 1 else f"비교 후순위 ({m['rank']}위)"
         per_stock_guides.append(
             f"- **[{rank_tag}] {m['name']} ({m['code']})**: "
-            f"1차 지지선 **{m['support_1']:,.0f}원** 방어 확인 후 접근 | 돌파 기준선 **{m['resist_1']:,.0f}원** | "
-            f"목표 익절가 **{m['tp_price']:,.0f}원 (+{m['tp_pct']:.1f}%)** / 원칙 손절가 **{m['sl_price']:,.0f}원 (-{m['sl_pct']:.1f}%)**"
+            f"현시각 이후 예상 상승률 **+{m['expected_upside_pct']:.1f}%** (예상 타겟가 **{m['expected_target_price']:,.0f}원**) | "
+            f"1차 지지선 **{m['support_1']:,.0f}원** | 돌파 기준선 **{m['resist_1']:,.0f}원** | "
+            f"전략 목표가 **{m['tp_price']:,.0f}원 (+{m['tp_pct']:.1f}%)** / 원칙 손절가 **{m['sl_price']:,.0f}원 (-{m['sl_pct']:.1f}%)**"
         )
     guides_text = "\n".join(per_stock_guides)
-    multi_direct = (
-        f"**비교 종목 중 최우선 공략 1위는 [{winner['name']} ({winner['code']})]입니다.** "
-        f"{metric_label}에서 {winner['name']} {winner['target_metric_val']:.1f}점으로 "
-        f"{runner['name']}({runner['target_metric_val']:.1f}점) 대비 +{score_gap:.1f}점 우위에 있으며, "
-        f"목표가 {winner['tp_price']:,.0f}원 (+{winner['tp_pct']:.1f}%)을 1차 타겟으로 권장합니다."
-    )
+
+    if is_pct_metric:
+        multi_direct = (
+            f"**선택 종목 중 당일 현시각 이후 가장 많이 오를 것으로 예상되는 1위 종목은 [{winner['name']} ({winner['code']})]입니다.** "
+            f"예상 추가 상승률 **+{winner['expected_upside_pct']:.1f}%**(단기 타겟가 약 **{winner['expected_target_price']:,.0f}원**)로 "
+            f"2위 {runner['name']}(+{runner['expected_upside_pct']:.1f}%) 대비 **{gap_str}** 우위에 있으며, "
+            f"익일 스코어 **{winner['score']:.1f}점** · 장중 고가 지지력 **{winner['candle_support_pct']:.1f}%**를 기록 중입니다."
+        )
+        upside_row_md = ""
+    else:
+        multi_direct = (
+            f"**비교 종목 중 최우선 공략 1위는 [{winner['name']} ({winner['code']})]입니다.** "
+            f"{metric_label}에서 {winner['name']} {_fmt_metric(winner['target_metric_val'])}으로 "
+            f"{runner['name']}({_fmt_metric(runner['target_metric_val'])}) 대비 {gap_str} 우위에 있으며, "
+            f"현시각 이후 예상 상승률은 **+{winner['expected_upside_pct']:.1f}%**(타겟 약 {winner['expected_target_price']:,.0f}원), "
+            f"전략 목표가 {winner['tp_price']:,.0f}원 (+{winner['tp_pct']:.1f}%)을 1차 타겟으로 권장합니다."
+        )
+        upside_row_md = f"| **현시각 이후 예상 상승률 (타겟가)** | {row_upside} |\n"
 
     ans = f"""> **[수석 애널리스트 핵심 직답]**: {multi_direct}
 
 ### **[수석 애널리스트 복합 비교 판정] {names_joined}**
 
 - **질문 분석**: `{q_clean}`
-- **퀀트 산출 결과값 (최종 우위 종목)**: **{winner['name']} ({winner['code']}) 우위 판정**
-  - **{metric_label}**: **{winner['name']} {winner['target_metric_val']:.1f}점** vs **{runner['name']} {runner['target_metric_val']:.1f}점** (**+{score_gap:.1f}점 우위**)
-  - **오후장 상승 가능성 / 종합 퀀트 스코어**: **{winner['name']}** (오후 탄력 **{winner['afternoon_score']:.1f}점**, 종합 **{winner['score']:.1f}점**) vs **{runner['name']}** (오후 탄력 **{runner['afternoon_score']:.1f}점**, 종합 **{runner['score']:.1f}점**)
+- **퀀트 산출 결과값 (최종 우위 종목)**: **{winner['name']} ({winner['code']}) 1위 판정**
+  - **{metric_label}**: **{winner['name']} {_fmt_metric(winner['target_metric_val'])}** vs **{runner['name']} {_fmt_metric(runner['target_metric_val'])}** (**{gap_str} 우위**)
+  - **현시각 이후 예상 상승률 / 종합 퀀트 스코어**: **{winner['name']}** (예상 **+{winner['expected_upside_pct']:.1f}%**, 스코어 **{winner['score']:.1f}점**) vs **{runner['name']}** (예상 **+{runner['expected_upside_pct']:.1f}%**, 스코어 **{runner['score']:.1f}점**)
 
 | 핵심 비교 팩터 | {col_headers} |
 | :--- | {sep_cols} |
 | **현재가 (등락률)** | {row_price} |
 | **{metric_label}** | {row_target_m} |
-| **{second_metric_label}** | {row_second_m} |
+{upside_row_md}| **{second_metric_label}** | {row_second_m} |
 | **종합 퀀트 스코어** | {row_quant} |
 | **장중 고가 지지력 (캔들 실체)** | {row_candle} |
 | **전일비 거래량 (추정 대금)** | {row_vol} |
@@ -1560,7 +1668,7 @@ def _built_in_multi_stock_comparative_reasoning(
         action_g = us_m.get("action_guide", "")
 
         sec_bullets = []
-        for m in metrics_list:
+        for m in ranked:
             sec_n = get_sector_macro_note(m.get("sector", "") or m.get("name", ""), us_m)
             if sec_n:
                 sec_bullets.append(f"- **{m['name']} ({m.get('sector', '업종')})**: {sec_n}")

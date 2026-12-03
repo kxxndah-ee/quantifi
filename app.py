@@ -99,6 +99,8 @@ from src.core.quant_analyst import (
     extract_stock_and_question_from_query,
     extract_all_stocks_from_query,
     _compute_complex_quant_metrics,
+    calculate_intraday_dynamic_upside,
+    rank_stocks_for_intraday_upside,
     generate_market_macro_answer,
     detect_market_macro_intent
 )
@@ -2701,7 +2703,7 @@ def get_cached_universe_options():
 
 
 @st.cache_data(ttl=30, show_spinner=False)
-def get_stock_factsheet_payload(code: str) -> Dict[str, Any]:
+def _get_stock_factsheet_payload_cached(code: str) -> Dict[str, Any]:
     raw_code = str(code).strip()
     clean_code = raw_code.zfill(6) if raw_code.isdigit() else raw_code
 
@@ -2891,6 +2893,63 @@ def get_stock_factsheet_payload(code: str) -> Dict[str, Any]:
         "is_sniper": is_sniper,
         "is_closing_bet": is_closing_bet,
     }
+
+
+def get_stock_factsheet_payload(code: str) -> Dict[str, Any]:
+    """
+    Returns stock factsheet payload, synchronizing score, strategy tag, and live metrics
+    with the active Screener results in session_state so Screener Tab and Q&A Tab stay 100% consistent.
+    """
+    base = _get_stock_factsheet_payload_cached(code)
+    payload = dict(base)
+    if isinstance(base.get("breakdown"), dict):
+        payload["breakdown"] = dict(base["breakdown"])
+
+    try:
+        sc_df = st.session_state.get("screener_results")
+        if sc_df is not None and not sc_df.empty and "code" in sc_df.columns:
+            clean_c = str(payload.get("code") or code).strip().zfill(6)
+            matched = sc_df[sc_df["code"].astype(str).str.zfill(6) == clean_c]
+            if not matched.empty:
+                srow = matched.iloc[0].to_dict()
+                if srow.get("score") is not None:
+                    payload["score"] = _safe_float_val(srow.get("score"), payload["score"])
+                if srow.get("label"):
+                    payload["label"] = str(srow["label"])
+                if srow.get("strategy_tag"):
+                    payload["strategy_tag"] = str(srow["strategy_tag"])
+                if srow.get("tp_pct") is not None:
+                    payload["tp_pct"] = _safe_float_val(srow.get("tp_pct"), payload["tp_pct"])
+                if srow.get("sl_pct") is not None:
+                    payload["sl_pct"] = _safe_float_val(srow.get("sl_pct"), payload["sl_pct"])
+                if srow.get("reason_core"):
+                    payload["reason_core"] = str(srow["reason_core"])
+                if srow.get("rule_note"):
+                    payload["rule_note"] = str(srow["rule_note"])
+                if srow.get("vol_ratio") is not None and _safe_float_val(srow.get("vol_ratio"), 0.0) > 0:
+                    vr_sc = _safe_float_val(srow.get("vol_ratio"), payload["vol_ratio"])
+                    payload["vol_ratio"] = vr_sc
+                    if isinstance(payload.get("breakdown"), dict):
+                        payload["breakdown"]["vol_ratio"] = vr_sc
+                if srow.get("close") is not None and _safe_float_val(srow.get("close"), 0.0) > 0:
+                    payload["close"] = _safe_float_val(srow.get("close"), payload["close"])
+                    payload["open"] = _safe_float_val(srow.get("open"), payload["open"])
+                    payload["high"] = _safe_float_val(srow.get("high"), payload["high"])
+                    payload["low"] = _safe_float_val(srow.get("low"), payload["low"])
+                    payload["change_pct"] = _safe_float_val(srow.get("change_pct"), payload["change_pct"])
+                    if srow.get("prev_close") is not None and _safe_float_val(srow.get("prev_close"), 0.0) > 0:
+                        payload["prev_close"] = _safe_float_val(srow.get("prev_close"), payload["prev_close"])
+                    if srow.get("volume") is not None and _safe_float_val(srow.get("volume"), 0.0) > 0:
+                        payload["volume"] = int(_safe_float_val(srow.get("volume"), payload["volume"]))
+                        payload["est_trading_val_krw"] = payload["close"] * payload["volume"]
+                close_v = payload["close"]
+                payload["tp_price"] = close_v * (1.0 + payload["tp_pct"] / 100.0) if close_v > 0 else 0.0
+                payload["sl_price"] = close_v * (1.0 - payload["sl_pct"] / 100.0) if close_v > 0 else 0.0
+                payload["rr_ratio"] = payload["tp_pct"] / max(0.1, payload["sl_pct"])
+    except Exception:
+        pass
+
+    return payload
 
 
 def render_quant_analyst_qa_box(stock_row, key_suffix=""):
@@ -3593,30 +3652,13 @@ def render_analyst_factsheet_and_qa_tab():
                 if len(matched_codes) >= 2:
                     with st.spinner("수석 애널리스트가 복수 종목의 실시간 퀀트 지표를 동시 산출하여 비교 분석 중입니다..."):
                         comp_payloads = [get_stock_factsheet_payload(c) for c in matched_codes]
-                        q_low = eff_question.lower()
-                        is_afternoon_q = any(w in q_low for w in ["오후", "오후장", "장후반", "마감", "종가", "오후에"])
-                        is_morning_q = any(w in q_low for w in ["오전", "시초", "시초가", "장초반", "내일", "익일", "아침"])
-                        is_supply_q = any(w in q_low for w in ["수급", "거래량", "메이저", "세력", "수급주"])
-                        is_safety_q = any(w in q_low for w in ["안전", "방어", "손절", "리스크", "위험", "안정"])
-
-                        def _rank_val(p):
-                            cm = _compute_complex_quant_metrics(p, eff_question)
-                            if is_afternoon_q:
-                                return cm["afternoon_score"]
-                            if is_morning_q:
-                                return cm["morning_score"]
-                            if is_supply_q:
-                                return cm["supply_score"]
-                            if is_safety_q:
-                                return cm["safety_score"]
-                            return cm["composite_score"]
-
-                        ranked_payloads = sorted(comp_payloads, key=_rank_val, reverse=True)
+                        ranked_comp = rank_stocks_for_intraday_upside(comp_payloads, question=eff_question)
+                        ranked_payloads = [m["raw_stock"] for m in ranked_comp] if ranked_comp else comp_payloads
                         winner_payload = ranked_payloads[0]
                         resolved_code = winner_payload["code"]
                         t_prev_hist = st.session_state.get(f"qa_hist_{resolved_code}", [])
                         try:
-                            ans = generate_quant_expert_answer(winner_payload, eff_question, compare_stocks=comp_payloads, chat_history=t_prev_hist)
+                            ans = generate_quant_expert_answer(winner_payload, eff_question, compare_stocks=ranked_payloads, chat_history=t_prev_hist)
                         except Exception as _e:
                             ans = f"복합 비교 분석 답변 생성 중 오류가 발생했습니다: {_e}"
 
@@ -5261,7 +5303,7 @@ with tab1:
                     key="sc_timing_sel"
                 )
             with sc_t2:
-                sc_sort_options = ["익일 스코어 높은 순", "전일대비 등락률 높은 순", "목표 익절가 높은 순", "종목명 가나다순"]
+                sc_sort_options = ["익일 스코어 높은 순", "당일 예상 상승률 높은 순", "전일대비 등락률 높은 순", "목표 익절가 높은 순", "종목명 가나다순"]
                 if st.session_state.get("sc_sort_sel") not in sc_sort_options:
                     st.session_state["sc_sort_sel"] = "익일 스코어 높은 순"
                 sc_sort = st.selectbox(
@@ -5312,10 +5354,41 @@ with tab1:
         if sc_sector_filter != "전체":
             df_sc_disp = df_sc_disp[df_sc_disp["sector"] == sc_sector_filter]
 
+        # Compute/refresh unified real-time intraday expected upside (same engine as Q&A Tab)
+        if not df_sc_disp.empty:
+            _now_kst_disp = get_now_kst()
+            _upside_rooms = []
+            _upside_targets = []
+            _aft_scores = []
+            _circ_rooms = []
+            _supp_pcts = []
+            for _, _r in df_sc_disp.iterrows():
+                _rd = _r.to_dict()
+                _dyn = calculate_intraday_dynamic_upside(_rd, current_dt=_now_kst_disp)
+                _cm = _compute_complex_quant_metrics(_rd, question="당일 현시각 이후 예상 상승률", current_dt=_now_kst_disp)
+                _upside_rooms.append(float(_dyn["room"]))
+                _upside_targets.append(float(_dyn["target_price"]))
+                _aft_scores.append(float(_cm["afternoon_score"]))
+                _circ_rooms.append(float(_dyn["max_circuit_room"]))
+                _supp_pcts.append(float(_dyn["candle_support_pct"]))
+            df_sc_disp["expected_upside_pct"] = _upside_rooms
+            df_sc_disp["expected_target_price"] = _upside_targets
+            df_sc_disp["afternoon_score"] = _aft_scores
+            df_sc_disp["max_circuit_room"] = _circ_rooms
+            df_sc_disp["candle_support_pct"] = _supp_pcts
+
         if sc_sort == "익일 스코어 높은 순":
-            df_sc_disp = df_sc_disp.sort_values(by=["score", "change_pct", "close"], ascending=[False, False, False])
+            df_sc_disp = df_sc_disp.sort_values(
+                by=["score", "expected_upside_pct", "afternoon_score", "close"],
+                ascending=[False, False, False, False]
+            )
+        elif sc_sort == "당일 예상 상승률 높은 순":
+            df_sc_disp = df_sc_disp.sort_values(
+                by=["expected_upside_pct", "score", "afternoon_score", "close"],
+                ascending=[False, False, False, False]
+            )
         elif sc_sort == "전일대비 등락률 높은 순":
-            df_sc_disp = df_sc_disp.sort_values(by=["change_pct", "score", "close"], ascending=[False, False, False])
+            df_sc_disp = df_sc_disp.sort_values(by=["change_pct", "expected_upside_pct", "score", "close"], ascending=[False, False, False, False])
         elif sc_sort == "목표 익절가 높은 순":
             df_sc_disp = df_sc_disp.sort_values("tp_pct", ascending=False)
         elif sc_sort == "종목명 가나다순":
@@ -5334,7 +5407,7 @@ with tab1:
         # Screener View A: High-Density Interactive Data Table
         # -------------------------------------------------
         elif "테이블" in sc_view_mode:
-            st.caption(f"스크리닝 결과: **총 {total_sc_items:,}개** 발굴됨")
+            st.caption(f"스크리닝 결과: **총 {total_sc_items:,}개** 발굴됨 (좌측 체크박스로 2개 이상 종목을 복수 선택하면 당일 최대 예상 상승률 1위 종목을 즉시 비교 판정합니다)")
             desired_cols = [
                 "market",
                 "code",
@@ -5345,6 +5418,7 @@ with tab1:
                 "high_pct",
                 "low_pct",
                 "score",
+                "expected_upside_pct",
                 "label",
                 "premarket_sector_tag",
                 "gap_anomaly_tag",
@@ -5367,6 +5441,7 @@ with tab1:
                     "high_pct": st.column_config.NumberColumn("고가(%)", help="전일 종가 대비 당일 최고가 등락률", format="%+.2f%%"),
                     "low_pct": st.column_config.NumberColumn("저가(%)", help="전일 종가 대비 당일 최저가 등락률", format="%+.2f%%"),
                     "score": st.column_config.ProgressColumn("익일스코어", min_value=0, max_value=100, format="%.1f점"),
+                    "expected_upside_pct": st.column_config.NumberColumn("예상 상승률(%)", help="현시각 이후 당일 동적 예상 추가 상승률 (Q&A와 동일 기준)", format="+%.1f%%"),
                     "label": st.column_config.TextColumn("전망"),
                     "premarket_sector_tag": st.column_config.TextColumn("미장 섹터 연동", width="medium"),
                     "gap_anomaly_tag": st.column_config.TextColumn("시초 갭 검증", width="medium"),
@@ -5395,7 +5470,84 @@ with tab1:
             if sel_sc_rows and len(sel_sc_rows) > 0:
                 if len(sel_sc_rows) > 1:
                     sel_sc_df = df_sc_disp.iloc[sel_sc_rows]
-                    st.markdown(f"### 선택 후보 종목 일괄 관리 (총 **{len(sel_sc_df)}**개 종목 선택됨)")
+                    sel_stock_dicts = [r.to_dict() for _, r in sel_sc_df.iterrows()]
+                    multi_q = "선택 종목 중 당일 현시각 이후 가장 많이 오를 것으로 예상되는 종목은?"
+                    ranked_multi = rank_stocks_for_intraday_upside(sel_stock_dicts, question=multi_q)
+
+                    st.markdown(f"### 복수 선택 종목 — 당일 최대 예상 상승률 1위 분석 (총 **{len(sel_sc_df)}**개 선택)")
+
+                    if ranked_multi:
+                        top_m = ranked_multi[0]
+                        second_m = ranked_multi[1] if len(ranked_multi) > 1 else top_m
+                        up_gap = top_m["expected_upside_pct"] - second_m["expected_upside_pct"]
+
+                        st.success(
+                            f"**[당일 최대 상승 예상 1위] {top_m['name']} ({top_m['code']})** — "
+                            f"현시각 이후 예상 상승률 **+{top_m['expected_upside_pct']:.1f}%** (예상 타겟가 **약 {top_m['expected_target_price']:,.0f}원**, 2위 {second_m['name']} 대비 **+{up_gap:.1f}%p 우위**) | "
+                            f"익일 스코어 **{top_m['score']:.1f}점** | 장중 고가 지지력 **{top_m['candle_support_pct']:.1f}%** | 상한가 잔여 룸 **+{top_m['max_circuit_room']:.1f}%**"
+                        )
+
+                        # Ranking comparison table for all selected stocks
+                        rank_rows = []
+                        for m in ranked_multi:
+                            rank_rows.append({
+                                "순위": f"{m['rank']}위",
+                                "종목명": m["name"],
+                                "코드": m["code"],
+                                "현재가": m["close"],
+                                "당일 등락률(%)": m["change_pct"],
+                                "현시각 이후 예상 상승률(%)": m["expected_upside_pct"],
+                                "예상 타겟가": m["expected_target_price"],
+                                "익일 스코어": m["score"],
+                                "장중 지지력(%)": m["candle_support_pct"],
+                                "거래량비(배)": m["vol_ratio"],
+                                "상한가 잔여룸(%)": m["max_circuit_room"],
+                            })
+                        st.dataframe(
+                            pd.DataFrame(rank_rows),
+                            column_config={
+                                "현재가": st.column_config.NumberColumn("현재가", format="%,d원"),
+                                "당일 등락률(%)": st.column_config.NumberColumn("당일 등락률(%)", format="%+.2f%%"),
+                                "현시각 이후 예상 상승률(%)": st.column_config.NumberColumn("현시각 이후 예상 상승률(%)", format="+%.1f%%"),
+                                "예상 타겟가": st.column_config.NumberColumn("예상 타겟가", format="%,d원"),
+                                "익일 스코어": st.column_config.NumberColumn("익일 스코어", format="%.1f점"),
+                                "장중 지지력(%)": st.column_config.NumberColumn("장중 지지력(%)", format="%.1f%%"),
+                                "거래량비(배)": st.column_config.NumberColumn("거래량비(배)", format="%.2f배"),
+                                "상한가 잔여룸(%)": st.column_config.NumberColumn("상한가 잔여룸(%)", format="+%.1f%%"),
+                            },
+                            hide_index=True,
+                            use_container_width=True,
+                        )
+
+                        # AI Quant Analyst Comparative Q&A right inside Screener tab
+                        multi_codes_sig = "_".join(m["code"] for m in ranked_multi)
+                        multi_ans_cache_key = f"sc_multi_upside_ans_{multi_codes_sig}_{int(top_m['close'])}"
+                        if multi_ans_cache_key not in st.session_state:
+                            try:
+                                st.session_state[multi_ans_cache_key] = generate_quant_expert_answer(
+                                    top_m["raw_stock"],
+                                    multi_q,
+                                    compare_stocks=sel_stock_dicts,
+                                )
+                            except Exception as _me:
+                                st.session_state[multi_ans_cache_key] = f"복수 종목 비교 분석 중 오류가 발생했습니다: {_me}"
+
+                        with st.expander(f"수석 애널리스트 복수 종목 비교 Q&A 상세 리포트 ({len(ranked_multi)}개 종목)", expanded=True):
+                            with st.chat_message("assistant"):
+                                st.markdown(
+                                    f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(st.session_state[multi_ans_cache_key])}\n\n</div>",
+                                    unsafe_allow_html=True,
+                                )
+                            if st.button("선택 종목 2번 Q&A 탭에서 추가 질문하기", key=f"btn_multi_to_qa_{multi_codes_sig}", use_container_width=True):
+                                _top_code = top_m["code"]
+                                st.session_state["qa_console_target_code"] = _top_code
+                                st.session_state["qa_compared_codes"] = [m["code"] for m in ranked_multi]
+                                st.session_state["qa_view_mode"] = "stock"
+                                st.session_state["qa_has_active_result"] = True
+                                st.session_state[f"qa_active_q_{_top_code}"] = f"직접 질문: {' '.join(m['name'] for m in ranked_multi)} 중 당일 가장 많이 오를 종목은?"
+                                st.session_state[f"qa_active_ans_{_top_code}"] = st.session_state[multi_ans_cache_key]
+                                st.session_state["pending_active_tab"] = main_tab_names[1]
+                                st.rerun()
 
                     # Batch Add to Watchlist Container
                     avail_grps_sc = get_watchlist_groups()
@@ -5427,20 +5579,24 @@ with tab1:
                     # Summary Metrics for Selected Screener Rows
                     sm_c1, sm_c2, sm_c3, sm_c4 = st.columns(4)
                     sm_c1.metric("선택 종목 평균 스코어", f"{sel_sc_df['score'].mean():.1f}점")
-                    sm_c2.metric("선택 종목 평균 등락률", f"{sel_sc_df['change_pct'].mean():+.2f}%")
-                    sm_c3.metric("평균 목표 익절", f"+{sel_sc_df['tp_pct'].mean():.1f}%")
+                    sm_c2.metric("선택 종목 평균 예상 상승률", f"+{sel_sc_df['expected_upside_pct'].mean():.1f}%")
+                    sm_c3.metric("선택 종목 평균 등락률", f"{sel_sc_df['change_pct'].mean():+.2f}%")
                     sm_c4.metric("평균 손절 기준", f"-{sel_sc_df['sl_pct'].mean():.1f}%")
 
                     st.markdown("---")
                     st.markdown("#### 선택 종목 중 개별 팩트체크 & 상세 진단")
+                    ranked_codes_order = [m["code"] for m in ranked_multi] if ranked_multi else sel_sc_df["code"].tolist()
+                    sel_sc_df_ordered = sel_sc_df.copy()
+                    sel_sc_df_ordered["_rk"] = sel_sc_df_ordered["code"].map({c: i for i, c in enumerate(ranked_codes_order)}).fillna(999)
+                    sel_sc_df_ordered = sel_sc_df_ordered.sort_values("_rk").drop(columns=["_rk"])
                     target_sc_name = st.selectbox(
-                        "상세 진단할 종목 선택",
-                        [f"{r['name']} ({r['code']}) - {r.get('strategy_tag', '')}" for _, r in sel_sc_df.iterrows()],
+                        "상세 진단할 종목 선택 (예상 상승률 순)",
+                        [f"{i+1}위 {r['name']} ({r['code']}) - 예상 +{r['expected_upside_pct']:.1f}% | {r.get('strategy_tag', '')}" for i, (_, r) in enumerate(sel_sc_df_ordered.iterrows())],
                         key="sel_multi_inspect_sc"
                     )
                     sel_sc_code = target_sc_name.split("(")[-1].split(")")[0].strip() if "(" in target_sc_name else ""
-                    matched_sc = sel_sc_df[sel_sc_df["code"] == sel_sc_code]
-                    sel_sc = matched_sc.iloc[0] if not matched_sc.empty else sel_sc_df.iloc[0]
+                    matched_sc = sel_sc_df_ordered[sel_sc_df_ordered["code"] == sel_sc_code]
+                    sel_sc = matched_sc.iloc[0] if not matched_sc.empty else sel_sc_df_ordered.iloc[0]
                 else:
                     sel_sc = df_sc_disp.iloc[sel_sc_rows[0]]
 

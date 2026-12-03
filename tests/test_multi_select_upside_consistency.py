@@ -1,0 +1,179 @@
+"""
+Unit tests verifying Screener vs Q&A ranking consistency and multi-stock
+intraday expected upside comparison.
+"""
+
+import os
+import unittest
+from datetime import datetime
+import numpy as np
+import pandas as pd
+
+from src.core.high_winrate_strategies import (
+    evaluate_intraday_daytrade_candidate,
+    evaluate_closing_bet_candidate,
+)
+from src.core.quant_analyst import (
+    rank_stocks_for_intraday_upside,
+    generate_quant_expert_answer,
+)
+
+
+class TestMultiSelectUpsideConsistency(unittest.TestCase):
+    def test_daytrade_scores_are_differentiated_not_flat(self):
+        """Two normal daytrade stocks with different support/volume must get distinct scores."""
+        dates = pd.date_range("2026-10-01", periods=40, freq="B")
+        base_prices = np.linspace(20000, 22000, 40)
+
+        # Stock A: High candle support (close=high), huge volume (5x), wide headroom (+5% from open)
+        df_a = pd.DataFrame({
+            "Open": base_prices * 0.99,
+            "High": base_prices * 1.01,
+            "Low": base_prices * 0.98,
+            "Close": base_prices,
+            "Volume": 100000,
+        }, index=dates)
+        df_a.iloc[-1, df_a.columns.get_loc("Open")] = 22000
+        df_a.iloc[-1, df_a.columns.get_loc("High")] = 23150
+        df_a.iloc[-1, df_a.columns.get_loc("Low")] = 21950
+        df_a.iloc[-1, df_a.columns.get_loc("Close")] = 23100
+        df_a.iloc[-1, df_a.columns.get_loc("Volume")] = 3500000
+
+        # Stock B: Weaker candle support (upper wick), smaller volume, smaller value
+        df_b = df_a.copy()
+        df_b.iloc[-1, df_b.columns.get_loc("Open")] = 22000
+        df_b.iloc[-1, df_b.columns.get_loc("High")] = 24000
+        df_b.iloc[-1, df_b.columns.get_loc("Low")] = 21950
+        df_b.iloc[-1, df_b.columns.get_loc("Close")] = 23050  # support ~53%
+        df_b.iloc[-1, df_b.columns.get_loc("Volume")] = 1000000
+
+        res_a = evaluate_intraday_daytrade_candidate(df_a, min_today_val_krw=20_000_000_000, min_intraday_gain=3.0, max_intraday_gain=9.0)
+        res_b = evaluate_intraday_daytrade_candidate(df_b, min_today_val_krw=20_000_000_000, min_intraday_gain=3.0, max_intraday_gain=9.0)
+
+        self.assertIsNotNone(res_a)
+        self.assertIsNotNone(res_b)
+        self.assertGreater(res_a["score"], res_b["score"])
+
+    def test_closing_bet_scores_are_differentiated(self):
+        dates = pd.date_range("2026-10-01", periods=40, freq="B")
+        base_prices = np.linspace(20000, 22000, 40)
+        df_strong = pd.DataFrame({
+            "Open": base_prices * 0.99,
+            "High": base_prices * 1.01,
+            "Low": base_prices * 0.98,
+            "Close": base_prices,
+            "Volume": 100000,
+        }, index=dates)
+        df_strong.iloc[-1, df_strong.columns.get_loc("Open")] = 22000
+        df_strong.iloc[-1, df_strong.columns.get_loc("High")] = 24200
+        df_strong.iloc[-1, df_strong.columns.get_loc("Low")] = 21950
+        df_strong.iloc[-1, df_strong.columns.get_loc("Close")] = 24150
+        df_strong.iloc[-1, df_strong.columns.get_loc("Volume")] = 2500000
+
+        df_mild = df_strong.copy()
+        df_mild.iloc[-1, df_mild.columns.get_loc("High")] = 23400
+        df_mild.iloc[-1, df_mild.columns.get_loc("Close")] = 23000
+        df_mild.iloc[-1, df_mild.columns.get_loc("Volume")] = 1400000
+
+        r1 = evaluate_closing_bet_candidate(df_strong, min_today_val_krw=30_000_000_000)
+        r2 = evaluate_closing_bet_candidate(df_mild, min_today_val_krw=30_000_000_000)
+        self.assertIsNotNone(r1)
+        self.assertIsNotNone(r2)
+        self.assertGreater(r1["score"], r2["score"])
+
+    def test_unified_ranking_and_qa_winner_match(self):
+        """Screener multi-select ranking and Q&A comparative report must pick the exact same #1 winner."""
+        s1 = {
+            "code": "111111",
+            "name": "알파주도주",
+            "market": "KOSDAQ",
+            "sector": "로봇/AI",
+            "close": 25000.0,
+            "open": 23800.0,
+            "high": 25100.0,
+            "low": 23700.0,
+            "prev_close": 23500.0,
+            "change_pct": 6.38,
+            "volume": 3000000,
+            "score": 94.5,
+            "label": "강세(당일단타)",
+            "strategy_tag": "당일단타 (당일 +5%)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 4.2,
+            "rsi": 61.0,
+            "ma_status": "이평 정배열",
+            "breakdown": {"rsi_val": 61.0, "vol_ratio": 4.2, "ma_status": "이평 정배열", "bb_pct": 0.78},
+        }
+        s2 = {
+            "code": "222222",
+            "name": "과열근접주",
+            "market": "KOSPI",
+            "sector": "전기/전자",
+            "close": 50000.0,
+            "open": 46000.0,
+            "high": 50500.0,
+            "low": 45500.0,
+            "prev_close": 39200.0,
+            "change_pct": 27.55,  # almost at +30% limit ceiling -> tiny remaining room!
+            "volume": 800000,
+            "score": 90.0,
+            "label": "강세(당일단타)",
+            "strategy_tag": "당일단타 (당일 +5%)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 1.8,
+            "rsi": 79.0,
+            "ma_status": "단기 과열",
+            "breakdown": {"rsi_val": 79.0, "vol_ratio": 1.8, "ma_status": "단기 과열", "bb_pct": 0.98},
+        }
+        s3 = {
+            "code": "333333",
+            "name": "보통반등주",
+            "market": "KOSPI",
+            "sector": "자동차",
+            "close": 15000.0,
+            "open": 14800.0,
+            "high": 15600.0,
+            "low": 14700.0,
+            "prev_close": 14600.0,
+            "change_pct": 2.74,
+            "volume": 500000,
+            "score": 83.0,
+            "label": "강세(당일단타)",
+            "strategy_tag": "당일단타 (당일 +5%)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 1.1,
+            "rsi": 52.0,
+            "ma_status": "이평 혼조",
+            "breakdown": {"rsi_val": 52.0, "vol_ratio": 1.1, "ma_status": "이평 혼조", "bb_pct": 0.55},
+        }
+
+        q = "선택 종목 중 당일 현시각 이후 가장 많이 오를 것으로 예상되는 종목은?"
+        fixed_dt = datetime(2026, 12, 3, 10, 30)
+        ranked = rank_stocks_for_intraday_upside([s2, s3, s1], question=q, current_dt=fixed_dt)
+        self.assertEqual(ranked[0]["code"], "111111")
+        self.assertEqual(ranked[0]["rank"], 1)
+        self.assertEqual(ranked[0]["target_metric_unit"], "%")
+        self.assertGreater(ranked[0]["expected_upside_pct"], ranked[1]["expected_upside_pct"])
+
+        qa_ans = generate_quant_expert_answer(ranked[0]["raw_stock"], q, compare_stocks=[s2, s3, s1])
+        self.assertIn("알파주도주 (111111)", qa_ans)
+        self.assertIn("당일 예상 상승률 (현시각 이후)", qa_ans)
+        self.assertIn("1위 판정", qa_ans)
+
+    def test_app_screener_multi_select_and_sync_wiring(self):
+        app_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        self.assertIn('"당일 예상 상승률 높은 순"', content)
+        self.assertIn('"expected_upside_pct"', content)
+        self.assertIn("복수 선택 종목 — 당일 최대 예상 상승률 1위 분석", content)
+        self.assertIn("rank_stocks_for_intraday_upside(sel_stock_dicts", content)
+        self.assertIn('sc_df = st.session_state.get("screener_results")', content)
+
+
+if __name__ == "__main__":
+    unittest.main()
