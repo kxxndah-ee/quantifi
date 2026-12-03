@@ -261,9 +261,10 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         self.assertIn('"당일 예상 상승률 높은 순"', content)
         self.assertIn('st.session_state["sc_sort_sel"] = "당일 예상 상승률 높은 순"', content)
         self.assertIn('st.session_state["sc_timing_sel"] = "장중 실시간 (09:10~14:30) 당일단타 후보"', content)
-        self.assertIn('"expected_upside_pct"', content)
-        self.assertIn("복수 선택 종목 — 현시각 이후 상승전망 자동 비교", content)
-        self.assertIn("rank_stocks_for_intraday_upside(sel_stock_dicts", content)
+        self.assertIn('by=["expected_upside_pct", "score", "afternoon_score", "candle_support_pct", "vol_ratio"]', content)
+        self.assertNotIn("복수 선택 종목 — 현시각 이후 상승전망 자동 비교", content)
+        desired_sec = content[content.index("desired_cols = ["):content.index("valid_cols = [c for c in desired_cols")]
+        self.assertLess(desired_sec.index('"expected_upside_pct"'), desired_sec.index('"close"'))
         self.assertIn('sc_df = st.session_state.get("screener_results")', content)
         self.assertIn("df_live_bar = pd.DataFrame", content)
 

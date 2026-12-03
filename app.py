@@ -5427,8 +5427,8 @@ with tab1:
             )
         elif sc_sort == "당일 예상 상승률 높은 순":
             df_sc_disp = df_sc_disp.sort_values(
-                by=["expected_upside_pct", "score", "afternoon_score", "close"],
-                ascending=[False, False, False, False]
+                by=["expected_upside_pct", "score", "afternoon_score", "candle_support_pct", "vol_ratio"],
+                ascending=[False, False, False, False, False]
             )
         elif sc_sort == "전일대비 등락률 높은 순":
             df_sc_disp = df_sc_disp.sort_values(by=["change_pct", "expected_upside_pct", "score", "close"], ascending=[False, False, False, False])
@@ -5450,18 +5450,18 @@ with tab1:
         # Screener View A: High-Density Interactive Data Table
         # -------------------------------------------------
         elif "테이블" in sc_view_mode:
-            st.caption(f"스크리닝 결과: **총 {total_sc_items:,}개** 발굴됨 (좌측 체크박스로 2개 이상 종목을 복수 선택하면 당일 최대 예상 상승률 1위 종목을 즉시 비교 판정합니다)")
+            st.caption(f"스크리닝 결과: **총 {total_sc_items:,}개** 발굴됨")
             desired_cols = [
                 "market",
                 "code",
                 "name",
+                "expected_upside_pct",
                 "close",
                 "change_pct",
                 "open_pct",
                 "high_pct",
                 "low_pct",
                 "score",
-                "expected_upside_pct",
                 "label",
                 "premarket_sector_tag",
                 "gap_anomaly_tag",
@@ -5478,13 +5478,13 @@ with tab1:
                     "market": st.column_config.TextColumn("시장", width="small"),
                     "code": st.column_config.TextColumn("코드", width="small"),
                     "name": st.column_config.TextColumn("종목명", width="medium"),
+                    "expected_upside_pct": st.column_config.NumberColumn("예상 상승률(%)", help="현시각 이후 당일 동적 예상 추가 상승률 (Q&A와 동일 기준)", format="+%.1f%%"),
                     "close": st.column_config.NumberColumn("현재가", format="%,d원"),
                     "change_pct": st.column_config.NumberColumn("현재가(%)", help="전일 종가 대비 현재가 등락률", format="%+.2f%%"),
                     "open_pct": st.column_config.NumberColumn("시가(%)", help="전일 종가 대비 당일 시초가 등락률", format="%+.2f%%"),
                     "high_pct": st.column_config.NumberColumn("고가(%)", help="전일 종가 대비 당일 최고가 등락률", format="%+.2f%%"),
                     "low_pct": st.column_config.NumberColumn("저가(%)", help="전일 종가 대비 당일 최저가 등락률", format="%+.2f%%"),
                     "score": st.column_config.ProgressColumn("익일스코어", min_value=0, max_value=100, format="%.1f점"),
-                    "expected_upside_pct": st.column_config.NumberColumn("예상 상승률(%)", help="현시각 이후 당일 동적 예상 추가 상승률 (Q&A와 동일 기준)", format="+%.1f%%"),
                     "label": st.column_config.TextColumn("전망"),
                     "premarket_sector_tag": st.column_config.TextColumn("미장 섹터 연동", width="medium"),
                     "gap_anomaly_tag": st.column_config.TextColumn("시초 갭 검증", width="medium"),
@@ -5513,44 +5513,7 @@ with tab1:
             if sel_sc_rows and len(sel_sc_rows) > 0:
                 if len(sel_sc_rows) > 1:
                     sel_sc_df = df_sc_disp.iloc[sel_sc_rows]
-                    sel_stock_dicts = [r.to_dict() for _, r in sel_sc_df.iterrows()]
-                    multi_q = "선택 종목 중 당일 현시각 이후 가장 많이 오를 것으로 예상되는 종목은?"
-                    ranked_multi = rank_stocks_for_intraday_upside(sel_stock_dicts, question=multi_q)
-
-                    st.markdown(f"### 복수 선택 종목 — 현시각 이후 상승전망 자동 비교 (총 **{len(sel_sc_df)}**개 선택)")
-
-                    if ranked_multi:
-                        top_m = ranked_multi[0]
-
-                        # Direct side-by-side Q&A comparative report (matches Tab 2 Analyst Q&A layout)
-                        multi_codes_sig = "_".join(m["code"] for m in ranked_multi)
-                        multi_ans_cache_key = f"sc_multi_upside_ans_{multi_codes_sig}_{int(top_m['close'])}_{len(ranked_multi)}"
-                        if multi_ans_cache_key not in st.session_state:
-                            try:
-                                st.session_state[multi_ans_cache_key] = generate_quant_expert_answer(
-                                    top_m["raw_stock"],
-                                    multi_q,
-                                    compare_stocks=sel_stock_dicts,
-                                )
-                            except Exception as _me:
-                                st.session_state[multi_ans_cache_key] = f"복수 종목 비교 분석 중 오류가 발생했습니다: {_me}"
-
-                        with st.container(border=True):
-                            with st.chat_message("assistant"):
-                                st.markdown(
-                                    f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(st.session_state[multi_ans_cache_key])}\n\n</div>",
-                                    unsafe_allow_html=True,
-                                )
-                            if st.button("선택 종목 2번 Q&A 탭에서 추가 질문하기", key=f"btn_multi_to_qa_{multi_codes_sig}", use_container_width=True):
-                                _top_code = top_m["code"]
-                                st.session_state["qa_console_target_code"] = _top_code
-                                st.session_state["qa_compared_codes"] = [m["code"] for m in ranked_multi]
-                                st.session_state["qa_view_mode"] = "stock"
-                                st.session_state["qa_has_active_result"] = True
-                                st.session_state[f"qa_active_q_{_top_code}"] = f"직접 질문: {' '.join(m['name'] for m in ranked_multi)} 중 당일 가장 많이 오를 종목은?"
-                                st.session_state[f"qa_active_ans_{_top_code}"] = st.session_state[multi_ans_cache_key]
-                                st.session_state["pending_active_tab"] = main_tab_names[1]
-                                st.rerun()
+                    st.markdown(f"### 선택 후보 종목 일괄 관리 (총 **{len(sel_sc_df)}**개 종목 선택됨)")
 
                     # Batch Add to Watchlist Container
                     avail_grps_sc = get_watchlist_groups()
@@ -5581,17 +5544,17 @@ with tab1:
 
                     # Summary Metrics for Selected Screener Rows
                     sm_c1, sm_c2, sm_c3, sm_c4 = st.columns(4)
-                    sm_c1.metric("선택 종목 평균 스코어", f"{sel_sc_df['score'].mean():.1f}점")
-                    sm_c2.metric("선택 종목 평균 예상 상승률", f"+{sel_sc_df['expected_upside_pct'].mean():.1f}%")
+                    sm_c1.metric("선택 종목 평균 예상 상승률", f"+{sel_sc_df['expected_upside_pct'].mean():.1f}%")
+                    sm_c2.metric("선택 종목 평균 스코어", f"{sel_sc_df['score'].mean():.1f}점")
                     sm_c3.metric("선택 종목 평균 등락률", f"{sel_sc_df['change_pct'].mean():+.2f}%")
                     sm_c4.metric("평균 손절 기준", f"-{sel_sc_df['sl_pct'].mean():.1f}%")
 
                     st.markdown("---")
                     st.markdown("#### 선택 종목 중 개별 팩트체크 & 상세 진단")
-                    ranked_codes_order = [m["code"] for m in ranked_multi] if ranked_multi else sel_sc_df["code"].tolist()
-                    sel_sc_df_ordered = sel_sc_df.copy()
-                    sel_sc_df_ordered["_rk"] = sel_sc_df_ordered["code"].map({c: i for i, c in enumerate(ranked_codes_order)}).fillna(999)
-                    sel_sc_df_ordered = sel_sc_df_ordered.sort_values("_rk").drop(columns=["_rk"])
+                    sel_sc_df_ordered = sel_sc_df.sort_values(
+                        by=["expected_upside_pct", "score", "afternoon_score", "candle_support_pct", "vol_ratio"],
+                        ascending=[False, False, False, False, False]
+                    )
                     target_sc_name = st.selectbox(
                         "상세 진단할 종목 선택 (예상 상승률 순)",
                         [f"{i+1}위 {r['name']} ({r['code']}) - 예상 +{r['expected_upside_pct']:.1f}% | {r.get('strategy_tag', '')}" for i, (_, r) in enumerate(sel_sc_df_ordered.iterrows())],
