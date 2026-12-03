@@ -5344,9 +5344,9 @@ with tab1:
                     key="sc_timing_sel"
                 )
             with sc_t2:
-                sc_sort_options = ["익일 스코어 높은 순", "당일 예상 상승률 높은 순", "전일대비 등락률 높은 순", "목표 익절가 높은 순", "종목명 가나다순"]
+                sc_sort_options = ["당일 예상 상승률 높은 순", "익일 스코어 높은 순", "전일대비 등락률 높은 순", "목표 익절가 높은 순", "종목명 가나다순"]
                 if st.session_state.get("sc_sort_sel") not in sc_sort_options:
-                    st.session_state["sc_sort_sel"] = "익일 스코어 높은 순"
+                    st.session_state["sc_sort_sel"] = "당일 예상 상승률 높은 순"
                 sc_sort = st.selectbox(
                     "정렬 기준",
                     sc_sort_options,

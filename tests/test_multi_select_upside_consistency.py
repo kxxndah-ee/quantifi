@@ -259,6 +259,7 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
             content = f.read()
 
         self.assertIn('"당일 예상 상승률 높은 순"', content)
+        self.assertIn('st.session_state["sc_sort_sel"] = "당일 예상 상승률 높은 순"', content)
         self.assertIn('"expected_upside_pct"', content)
         self.assertIn("복수 선택 종목 — 현시각 이후 상승전망 자동 비교", content)
         self.assertIn("rank_stocks_for_intraday_upside(sel_stock_dicts", content)
