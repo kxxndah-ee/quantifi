@@ -2174,6 +2174,10 @@ st.markdown("""
             word-break: keep-all !important;
             overflow-wrap: break-word !important;
         }
+        .sc-factcheck-grid {
+            grid-template-columns: 1fr !important;
+            gap: 6px !important;
+        }
     }
 </style>
 """, unsafe_allow_html=True)
@@ -5962,11 +5966,17 @@ with _tab1_screener_ctx:
 
                     rc_list = sel_sc.get("reason_criteria", [])
                     if rc_list:
-                        st.markdown("<div style='font-size:0.80rem; font-weight:700; color:#475569; margin-bottom:4px;'>전략 통과 세부 팩트체크:</div>", unsafe_allow_html=True)
-                        r_cols = st.columns(2)
-                        for idx, crit in enumerate(rc_list):
-                            with r_cols[idx % 2]:
-                                st.markdown(f"<div style='font-size:0.79rem; line-height:1.45; color:#334155;'>• {crit}</div>", unsafe_allow_html=True)
+                        _rc_items_html = "".join(
+                            f"<div style='font-size:0.80rem; line-height:1.55; color:#334155; padding:2px 0; word-break:keep-all; overflow-wrap:break-word;'>• {crit}</div>"
+                            for crit in rc_list
+                        )
+                        st.markdown(
+                            f"<div style='font-size:0.80rem; font-weight:700; color:#475569; margin:6px 0 8px 0;'>전략 통과 세부 팩트체크:</div>"
+                            f"<div class='sc-factcheck-grid' style='display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px 20px; padding:2px 2px 6px 2px;'>"
+                            f"{_rc_items_html}"
+                            f"</div>",
+                            unsafe_allow_html=True
+                        )
 
                 # 2. Timing & Target Alert Box
                 timing_val = sel_sc.get("timing_label", "")
@@ -6129,9 +6139,15 @@ with _tab1_screener_ctx:
                             st.markdown(f"<div style='background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:4px; padding:5px 8px; font-size:0.75rem; color:#334155; margin:4px 0 6px 0; line-height:1.4;'><strong>매매 원칙</strong>: {_rule_txt}</div>", unsafe_allow_html=True)
 
                         with st.expander("선정 이유 및 팩트체크", expanded=False):
-                            st.markdown(f"<div style='font-size:0.80rem; line-height:1.4; margin-bottom:6px;'><strong>핵심 근거</strong>: {srow.get('reason_core', '조건 충족')}</div>", unsafe_allow_html=True)
-                            for crit in srow.get('reason_criteria', []):
-                                st.markdown(f"<div style='font-size:0.77rem; line-height:1.35; color:#475569;'>• {crit}</div>", unsafe_allow_html=True)
+                            _card_rc_html = "".join(
+                                f"<div style='font-size:0.78rem; line-height:1.5; color:#475569; padding:2px 0; word-break:keep-all; overflow-wrap:break-word;'>• {crit}</div>"
+                                for crit in srow.get('reason_criteria', [])
+                            )
+                            st.markdown(
+                                f"<div style='font-size:0.80rem; line-height:1.45; margin-bottom:8px;'><strong>핵심 근거</strong>: {srow.get('reason_core', '조건 충족')}</div>"
+                                f"<div style='display:flex; flex-direction:column; gap:4px;'>{_card_rc_html}</div>",
+                                unsafe_allow_html=True
+                            )
 
                         c_b1, c_b2, c_b3 = st.columns(3, gap="small")
                         with c_b1:
