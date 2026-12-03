@@ -115,8 +115,12 @@ class TestBitcoinRegimeEngine(unittest.TestCase):
 
     def test_tab5_in_main_tab_names(self):
         import app
-        self.assertEqual(len(app.main_tab_names), 5)
-        self.assertEqual(app.main_tab_names[4], "5. 비트코인")
+        self.assertEqual(len(app.PC_TAB_NAMES), 4)
+        self.assertEqual(app.PC_TAB_NAMES[3], "4. 비트코인")
+        self.assertEqual(len(app.MOBILE_TAB_NAMES), 5)
+        self.assertEqual(app.MOBILE_TAB_NAMES[4], "5. 비트코인")
+        self.assertEqual(app.get_tab_name("btc", app.PC_TAB_NAMES), "4. 비트코인")
+        self.assertEqual(app.get_tab_name("btc", app.MOBILE_TAB_NAMES), "5. 비트코인")
 
     def test_render_btc_regime_tab_runs(self):
         import app

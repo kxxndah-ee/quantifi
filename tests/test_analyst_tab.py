@@ -81,9 +81,13 @@ class TestAnalystTab(unittest.TestCase):
         self.assertIn('"3. 관심종목"', content)
         self.assertIn('"4. 검증 및 최적화"', content)
         self.assertIn('"5. 비트코인"', content)
+        self.assertIn('"2. 관심종목"', content)
+        self.assertIn('"3. 검증 및 최적화"', content)
+        self.assertIn('"4. 비트코인"', content)
         self.assertIn("tab1, tab2, tab3, tab4, tab5 = st.tabs(main_tab_names", content)
-        self.assertIn("render_analyst_factsheet_and_qa_tab()", content)
-        self.assertIn("with tab1:", content)
+        self.assertIn("tab1, tab3, tab4, tab5 = st.tabs(main_tab_names", content)
+        self.assertIn("render_analyst_factsheet_and_qa_tab(", content)
+        self.assertIn("with _tab1_screener_ctx:", content)
         self.assertIn("with tab2:", content)
         self.assertIn("with tab3:", content)
         self.assertIn("with tab4:", content)
@@ -116,7 +120,7 @@ class TestAnalystTab(unittest.TestCase):
         self.assertNotIn("스크리닝 전략 모드 선택 (아래 6개 중 1개 선택)", content)
         self.assertIn('"스크리닝 전략 모드 선택"', content)
 
-        tab2_fn_text = content[content.index("def render_analyst_factsheet_and_qa_tab():"):content.index("main_tab_names =")]
+        tab2_fn_text = content[content.index("def render_analyst_factsheet_and_qa_tab("):content.index("is_mobile_client = detect_is_mobile_client()")]
         self.assertNotIn('<div class="office-subheading">Q&A</div>', tab2_fn_text)
         self.assertNotIn("수석 애널리스트 실시간 Q&A 콘솔", tab2_fn_text)
         self.assertIn('placeholder="질문을 입력하세요"', tab2_fn_text)
@@ -372,7 +376,7 @@ class TestAnalystTab(unittest.TestCase):
         with open(app_path, "r", encoding="utf-8") as f:
             content = f.read()
 
-        qa_box_text = content[content.index("def render_quant_analyst_qa_box(stock_row, key_suffix=\"\"):"):content.index("def render_analyst_factsheet_and_qa_tab():")]
+        qa_box_text = content[content.index("def render_quant_analyst_qa_box(stock_row, key_suffix=\"\"):"):content.index("def render_analyst_factsheet_and_qa_tab(")]
 
         # 1. Verify "수석 애널리스트 실시간 Q&A 콘솔" is deleted from Tab 1 screener box
         self.assertNotIn("수석 애널리스트 실시간 Q&A 콘솔", qa_box_text)

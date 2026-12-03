@@ -1356,6 +1356,186 @@ st.markdown("""
         .stTable tr:nth-child(even) {
             background-color: #F8FAFC !important;
         }
+
+        /* PC 전용: 1번 스크리너 탭 2:1 세로 분할 레이아웃 (좌 2/3 스크리너, 우 1/3 Q&A) */
+        .st-key-pc_screener_qa_split,
+        .st-key-pc_split_screener_pane,
+        .st-key-pc_split_qa_pane {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) {
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: flex-start !important;
+            gap: 16px !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_screener_pane),
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="column"]:has(.st-key-pc_split_screener_pane) {
+            flex: 2 1 0% !important;
+            min-width: 0 !important;
+            max-width: calc(66.6667% - 8px) !important;
+            width: calc(66.6667% - 8px) !important;
+            box-sizing: border-box !important;
+            padding-right: 2px !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_qa_pane),
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="column"]:has(.st-key-pc_split_qa_pane) {
+            flex: 1 1 0% !important;
+            min-width: 0 !important;
+            max-width: calc(33.3333% - 8px) !important;
+            width: calc(33.3333% - 8px) !important;
+            box-sizing: border-box !important;
+            border-left: 1px solid #E2E8F0 !important;
+            padding-left: 14px !important;
+        }
+
+        /* 좌측 2/3 스크리너 패널: 겹침/깨짐 방지 반응형 보정 */
+        .st-key-pc_split_screener_pane div[data-testid="stColumn"],
+        .st-key-pc_split_screener_pane div[data-testid="column"],
+        .st-key-pc_split_screener_pane div[data-testid="stDataFrame"] {
+            min-width: 0 !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }
+        .st-key-pc_split_screener_pane .domestic-metrics-grid {
+            grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)) !important;
+            gap: 6px !important;
+        }
+        .st-key-pc_split_screener_pane .macro-metrics-grid {
+            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)) !important;
+            gap: 6px !important;
+        }
+        .st-key-pc_split_screener_pane div[data-testid="stRadio"] > div[role="radiogroup"] {
+            gap: 6px !important;
+        }
+        .st-key-pc_split_screener_pane div[data-testid="stRadio"] > div[role="radiogroup"] > label {
+            min-width: 145px !important;
+            padding: 6px 8px !important;
+        }
+        .st-key-pc_split_screener_pane .st-key-sc_view_radio div[role="radiogroup"] {
+            flex-wrap: nowrap !important;
+            gap: 6px !important;
+        }
+        .st-key-pc_split_screener_pane .st-key-sc_view_radio div[role="radiogroup"] > label {
+            min-width: 0 !important;
+            flex: 1 1 50% !important;
+            padding: 6px 8px !important;
+            white-space: nowrap !important;
+        }
+        .st-key-pc_split_screener_pane div[data-testid="stMetric"] {
+            padding: 4px 8px !important;
+            min-width: 0 !important;
+        }
+        .st-key-pc_split_screener_pane div[data-testid="stMetricValue"],
+        .st-key-pc_split_screener_pane div[data-testid="stMetricValue"] * {
+            font-size: 0.90rem !important;
+            white-space: nowrap !important;
+        }
+        .st-key-pc_split_screener_pane div.stButton button p {
+            white-space: nowrap !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+        }
+
+        /* 우측 1/3 Q&A 패널: 컴팩트 카드/버튼/표 오버플로 및 텍스트 겹침 완전 차단 */
+        .st-key-pc_split_qa_pane div[data-testid="stColumn"],
+        .st-key-pc_split_qa_pane div[data-testid="column"],
+        .st-key-pc_split_qa_pane div[data-testid="stVerticalBlockBorderWrapper"] {
+            min-width: 0 !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }
+        .st-key-pc_split_qa_pane div.stButton button,
+        .st-key-pc_split_qa_pane div[data-testid="stFormSubmitButton"] button {
+            padding: 0.25rem 0.45rem !important;
+            min-height: 2rem !important;
+            height: auto !important;
+            line-height: 1.25 !important;
+        }
+        .st-key-pc_split_qa_pane div.stButton button p,
+        .st-key-pc_split_qa_pane div[data-testid="stFormSubmitButton"] button p {
+            font-size: 0.74rem !important;
+            white-space: nowrap !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+        }
+        .st-key-pc_split_qa_pane .quant-card-grid-4 {
+            grid-template-columns: repeat(2, 1fr) !important;
+            gap: 6px !important;
+        }
+        .st-key-pc_split_qa_pane .quant-card-grid-3 {
+            grid-template-columns: 1fr !important;
+            gap: 6px !important;
+        }
+        .st-key-pc_split_qa_pane .quant-diag-box {
+            min-width: 0 !important;
+            padding: 7px 9px !important;
+            overflow: hidden !important;
+            box-sizing: border-box !important;
+        }
+        .st-key-pc_split_qa_pane .quant-diag-box .quant-box-title {
+            font-size: 0.72rem !important;
+            line-height: 1.3 !important;
+            word-break: keep-all !important;
+            overflow-wrap: break-word !important;
+        }
+        .st-key-pc_split_qa_pane .quant-diag-box .quant-box-value {
+            font-size: 0.92rem !important;
+            line-height: 1.3 !important;
+            word-break: keep-all !important;
+            overflow-wrap: break-word !important;
+        }
+        .st-key-pc_split_qa_pane .quant-diag-box .quant-box-badge {
+            font-size: 0.72rem !important;
+        }
+        .st-key-pc_split_qa_pane .quant-diag-box .quant-box-sub {
+            font-size: 0.70rem !important;
+            line-height: 1.35 !important;
+            word-break: keep-all !important;
+            overflow-wrap: break-word !important;
+        }
+        .st-key-pc_split_qa_pane .quant-qa-body-wrap {
+            max-width: 100% !important;
+            overflow-wrap: break-word !important;
+            word-break: keep-all !important;
+        }
+        .st-key-pc_split_qa_pane .quant-qa-body-wrap table {
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            overflow-x: auto !important;
+            border-collapse: collapse !important;
+            font-size: 0.74rem !important;
+        }
+        .st-key-pc_split_qa_pane .quant-qa-body-wrap th,
+        .st-key-pc_split_qa_pane .quant-qa-body-wrap td {
+            padding: 4px 6px !important;
+            white-space: nowrap !important;
+        }
+        .st-key-pc_split_qa_pane .quant-qa-body-wrap blockquote {
+            padding: 8px 12px !important;
+            font-size: 0.82rem !important;
+            margin: 4px 0 10px 0 !important;
+        }
+        .st-key-pc_split_qa_pane .quant-qa-body-wrap blockquote p,
+        .st-key-pc_split_qa_pane .quant-qa-body-wrap blockquote strong {
+            font-size: 0.82rem !important;
+            line-height: 1.5 !important;
+        }
+        .st-key-pc_split_qa_pane [role="tablist"] {
+            gap: 4px !important;
+        }
+        .st-key-pc_split_qa_pane [role="tab"] {
+            font-size: 0.74rem !important;
+            padding: 6px 4px !important;
+            white-space: nowrap !important;
+        }
     }
 
     /* Mobile Responsive Optimizations (PC/Desktop layout is strictly preserved) */
@@ -2000,6 +2180,98 @@ def is_test_environment() -> bool:
     if hasattr(st, "runtime") and hasattr(st.runtime, "exists") and not st.runtime.exists():
         return True
     return False
+
+
+MOBILE_TAB_NAMES = [
+    "1. 스크리너",
+    "2. Q&A",
+    "3. 관심종목",
+    "4. 검증 및 최적화",
+    "5. 비트코인",
+]
+
+PC_TAB_NAMES = [
+    "1. 스크리너",
+    "2. 관심종목",
+    "3. 검증 및 최적화",
+    "4. 비트코인",
+]
+
+_MOBILE_UA_PATTERN = re.compile(
+    r"(Android|iPhone|iPad|iPod|Mobile|Windows Phone|BlackBerry|Opera Mini|IEMobile|webOS)",
+    re.IGNORECASE,
+)
+
+
+def detect_is_mobile_client(headers: Optional[Dict[str, Any]] = None) -> bool:
+    """
+    Detects whether the connected browser client is a mobile device via HTTP headers
+    (Sec-Ch-Ua-Mobile / User-Agent). Defaults to False (PC desktop) in bare/test mode.
+    """
+    if headers is None:
+        try:
+            ctx = getattr(st, "context", None)
+            raw_headers = getattr(ctx, "headers", None) if ctx is not None else None
+            headers = dict(raw_headers) if raw_headers is not None else {}
+        except Exception:
+            headers = {}
+
+    if not headers:
+        return False
+
+    lower_headers = {str(k).lower(): str(v) for k, v in headers.items()}
+    ch_mobile = lower_headers.get("sec-ch-ua-mobile", "").strip()
+    if ch_mobile in ("?1", "1", "true"):
+        return True
+
+    user_agent = lower_headers.get("user-agent", "")
+    if user_agent and _MOBILE_UA_PATTERN.search(user_agent):
+        return True
+
+    return False
+
+
+def get_tab_name(role: str, tab_names: Optional[List[str]] = None) -> str:
+    """Resolves a semantic tab role to its active tab label for PC (4 tabs) or Mobile (5 tabs)."""
+    names = tab_names if tab_names is not None else main_tab_names
+    is_mobile_tabs = len(names) >= 5
+    if role == "screener":
+        return names[0]
+    if role == "qa":
+        return names[1] if is_mobile_tabs else names[0]
+    if role == "watchlist":
+        return names[2] if is_mobile_tabs else names[1]
+    if role == "verification":
+        return names[3] if is_mobile_tabs else names[2]
+    if role == "btc":
+        return names[4] if is_mobile_tabs else names[3]
+    return names[0]
+
+
+def resolve_main_tab_nav(raw_nav: Any, tab_names: Optional[List[str]] = None) -> str:
+    """Maps any raw or legacy tab name to a valid tab label in the active tab list."""
+    names = tab_names if tab_names is not None else main_tab_names
+    cur = str(raw_nav or "").strip()
+    if cur in names:
+        return cur
+    if any(w in cur for w in ["비트코인", "BTC", "bitcoin", "HMM"]):
+        return get_tab_name("btc", names)
+    if any(w in cur for w in ["검증", "최적화", "다이어리", "워크포워드"]):
+        return get_tab_name("verification", names)
+    if any(w in cur for w in ["관심", "스코어보드"]):
+        return get_tab_name("watchlist", names)
+    if any(w in cur for w in ["애널리스트", "팩트시트", "Q&A"]):
+        return get_tab_name("qa", names)
+    is_mobile_tabs = len(names) >= 5
+    if "5" in cur:
+        return get_tab_name("btc", names)
+    if "4" in cur:
+        return get_tab_name("verification", names) if is_mobile_tabs else get_tab_name("btc", names)
+    if "3" in cur:
+        return get_tab_name("watchlist", names) if is_mobile_tabs else get_tab_name("verification", names)
+    if "2" in cur:
+        return get_tab_name("qa", names) if is_mobile_tabs else get_tab_name("watchlist", names)
+    return get_tab_name("screener", names)
 
 
 def check_app_access() -> bool:
@@ -3280,7 +3552,7 @@ def _strip_redundant_qa_headers(ans_text: str) -> str:
     return body_text
 
 
-def render_market_macro_qa_view():
+def render_market_macro_qa_view(compact_split: bool = False):
     """
     Renders dedicated Market & Macro Q&A View:
     1. Active Market / Macro Answer & history
@@ -3351,16 +3623,34 @@ def render_market_macro_qa_view():
     regime = str(us_summary.get("regime") or "중립")
 
     with st.container(border=True):
-        dash_hdr_c1, dash_hdr_c2 = st.columns([3.8, 1.2], gap="small")
-        with dash_hdr_c1:
+        if compact_split:
             st.markdown(
-                f"<div style='display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:2rem; line-height:1.2;'>"
-                f"<span style='font-size:0.78rem; background:#E2E8F0; color:#334155; padding:2px 7px; border-radius:4px; font-weight:700;'>MARKET</span>"
-                f"<span style='font-size:1.15rem; font-weight:800; color:#0F172A; margin-left:2px;'>실시간 국내·미국 증시 & 매크로 지표 보드</span>"
-                f"<span style='font-size:0.80rem; color:#0284C7; font-weight:600; margin-left:6px;'>글로벌 체제: {regime}</span>"
+                f"<div style='display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:1.8rem; line-height:1.25; margin-bottom:6px;'>"
+                f"<span style='font-size:0.74rem; background:#E2E8F0; color:#334155; padding:2px 6px; border-radius:4px; font-weight:700;'>MARKET</span>"
+                f"<span style='font-size:0.98rem; font-weight:800; color:#0F172A;'>국내·미국 증시 & 매크로 보드</span>"
+                f"<span style='font-size:0.76rem; color:#0284C7; font-weight:600;'>체제: {regime}</span>"
                 f"</div>",
                 unsafe_allow_html=True
             )
+            if st.button("개별 종목 분석으로 전환", key="btn_return_stock_view", use_container_width=True):
+                st.session_state["qa_view_mode"] = "stock"
+                st.rerun()
+        else:
+            dash_hdr_c1, dash_hdr_c2 = st.columns([3.8, 1.2], gap="small")
+            with dash_hdr_c1:
+                st.markdown(
+                    f"<div style='display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:2rem; line-height:1.2;'>"
+                    f"<span style='font-size:0.78rem; background:#E2E8F0; color:#334155; padding:2px 7px; border-radius:4px; font-weight:700;'>MARKET</span>"
+                    f"<span style='font-size:1.15rem; font-weight:800; color:#0F172A; margin-left:2px;'>실시간 국내·미국 증시 & 매크로 지표 보드</span>"
+                    f"<span style='font-size:0.80rem; color:#0284C7; font-weight:600; margin-left:6px;'>글로벌 체제: {regime}</span>"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
+            with dash_hdr_c2:
+                if st.button("개별 종목 분석으로 전환", key="btn_return_stock_view", use_container_width=True):
+                    st.session_state["qa_view_mode"] = "stock"
+                    st.rerun()
+
         from src.collectors.market_alerts import evaluate_market_warning_alerts
         macro_alert = evaluate_market_warning_alerts(domestic_summary=dom_summary, us_summary=us_summary)
         if macro_alert.get("level") in ("WARNING", "CRITICAL"):
@@ -3378,19 +3668,21 @@ def render_market_macro_qa_view():
                 f'</div>',
                 unsafe_allow_html=True
             )
-        with dash_hdr_c2:
-            if st.button("개별 종목 분석으로 전환", key="btn_return_stock_view", use_container_width=True):
-                st.session_state["qa_view_mode"] = "stock"
-                st.rerun()
 
         # Quick market query buttons
-        q_cols = st.columns(4, gap="small")
         btn_defs = [
             ("국내장 브리핑", "오늘 국내장 코스피/코스닥 시장 흐름과 외인/기관 수급 특징을 정밀 분석해줘.", "domestic_market", "국내 증시 퀀트 분석"),
             ("미국증시 브리핑", "전일 미국 증시(나스닥, S&P 500, 반도체) 동향과 국내 증시 파급 효과를 분석해줘.", "us_market", "미국 증시 퀀트 분석"),
             ("거시경제 & 환율/금리", "현재 원/달러 환율과 글로벌 금리, 인플레이션 매크로 환경 및 리스크를 진단해줘.", "macro", "거시경제 & 매크로 분석"),
             ("시장 리스크 & 대응전략", "현재 시장의 핵심 위험 요인과 권장 포트폴리오 현금 비중 및 대응 가이드를 제시해줘.", "market_general", "시장 리스크 & 대응 전략"),
         ]
+
+        if compact_split:
+            q_row1 = st.columns(2, gap="small")
+            q_row2 = st.columns(2, gap="small")
+            q_cols = [q_row1[0], q_row1[1], q_row2[0], q_row2[1]]
+        else:
+            q_cols = st.columns(4, gap="small")
 
         for b_idx, (b_title, b_prompt, b_cat, b_lbl) in enumerate(btn_defs):
             with q_cols[b_idx]:
@@ -3421,7 +3713,12 @@ def render_market_macro_qa_view():
         fut_pct = float(fut.get("change_pct") or 0.0)
 
         # 4 cards row 1 (Domestic)
-        c1, c2, c3, c4 = st.columns(4, gap="small")
+        if compact_split:
+            _dr1 = st.columns(2, gap="small")
+            _dr2 = st.columns(2, gap="small")
+            c1, c2, c3, c4 = _dr1[0], _dr1[1], _dr2[0], _dr2[1]
+        else:
+            c1, c2, c3, c4 = st.columns(4, gap="small")
         with c1:
             st.markdown(
                 f"<div style='background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:8px 10px; text-align:center;'>"
@@ -3460,7 +3757,12 @@ def render_market_macro_qa_view():
             )
 
         # 4 cards row 2 (US & Macro)
-        u1, u2, u3, u4 = st.columns(4, gap="small")
+        if compact_split:
+            _ur1 = st.columns(2, gap="small")
+            _ur2 = st.columns(2, gap="small")
+            u1, u2, u3, u4 = _ur1[0], _ur1[1], _ur2[0], _ur2[1]
+        else:
+            u1, u2, u3, u4 = st.columns(4, gap="small")
         with u1:
             st.markdown(
                 f"<div style='background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:8px 10px; text-align:center; margin-top:4px;'>"
@@ -3546,7 +3848,7 @@ def render_unrecognized_stock_qa_view():
             st.rerun()
 
 
-def render_analyst_factsheet_and_qa_tab():
+def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
     # 1. State initialization for selected stock & top screened fallback
     def_top_code = "005930"
     if "screened_results_df" in st.session_state and st.session_state["screened_results_df"] is not None and not st.session_state["screened_results_df"].empty:
@@ -3588,19 +3890,22 @@ def render_analyst_factsheet_and_qa_tab():
     # 2. STEP 1 (TOP): 통합 질문 입력 콘솔 (상단 텍스트 삭제 후 좌측에 컴팩트한 동일 사이즈로 시세 동기화 / 질의 초기화 배치)
     is_market_mode = (st.session_state.get("qa_view_mode") == "market_macro")
     with st.container(border=True):
-        h_c1, h_c2, _h_spacer = st.columns([0.9, 0.9, 4.2], gap="small")
+        if compact_split:
+            h_c1, h_c2, _h_spacer = st.columns([1.0, 1.0, 1.55], gap="small")
+        else:
+            h_c1, h_c2, _h_spacer = st.columns([0.9, 0.9, 4.2], gap="small")
         with h_c1:
             sync_btn = st.button("시세 동기화", key="btn_qa_sync_market", use_container_width=True)
         with h_c2:
             reset_btn = st.button("질의 초기화", key=f"reset_chat_{curr_target_code}_tab2", use_container_width=True)
         with _h_spacer:
             if is_market_mode:
-                mode_btn = st.button("개별 종목 분석으로 전환", key="btn_switch_stock_mode")
+                mode_btn = st.button("개별 종목 분석", key="btn_switch_stock_mode", use_container_width=compact_split) if compact_split else st.button("개별 종목 분석으로 전환", key="btn_switch_stock_mode")
                 if mode_btn:
                     st.session_state["qa_view_mode"] = "stock"
                     st.rerun()
             else:
-                mode_btn = st.button("국내·미장·매크로 분석", key="btn_switch_market_mode")
+                mode_btn = st.button("국내·미장·매크로 분석", key="btn_switch_market_mode", use_container_width=compact_split)
                 if mode_btn:
                     st.session_state["qa_view_mode"] = "market_macro"
                     st.session_state["qa_market_prompt"] = "오늘 국내 및 글로벌 증시 흐름과 주요 거시경제 특징을 종합 분석해줘."
@@ -3632,7 +3937,10 @@ def render_analyst_factsheet_and_qa_tab():
             st.rerun()
 
         with st.form(key=f"qa_custom_form_{curr_target_code}", clear_on_submit=True, border=False):
-            f_c1, f_c2 = st.columns([4.4, 1.0], gap="small")
+            if compact_split:
+                f_c1, f_c2 = st.columns([2.9, 1.15], gap="small")
+            else:
+                f_c1, f_c2 = st.columns([4.4, 1.0], gap="small")
             with f_c1:
                 custom_q_input = st.text_input(
                     "통합 질문 입력",
@@ -3752,7 +4060,7 @@ def render_analyst_factsheet_and_qa_tab():
         return
 
     if st.session_state.get("qa_view_mode") == "market_macro":
-        render_market_macro_qa_view()
+        render_market_macro_qa_view(compact_split=compact_split)
         return
 
     if st.session_state.get("qa_view_mode") == "unrecognized":
@@ -3878,20 +4186,36 @@ def render_analyst_factsheet_and_qa_tab():
     # 4. STEP 3 (질문 답변 아래): 비교 종목 카드 보기 버튼 + 종목 팩트시트 박스 (종목명 옆 가격 & 박스 내부에 빠른 질문 버튼 2개 포함)
     if len(st.session_state.get("qa_compared_codes", [])) >= 2:
         comp_list = st.session_state["qa_compared_codes"]
-        sw_weights = [1.2] * len(comp_list) + [max(0.2, 6.0 - 1.2 * len(comp_list))]
-        sw_cols = st.columns(sw_weights, gap="small")
-        for idx_c, c_code in enumerate(comp_list):
-            c_meta = get_stock_metadata(c_code) or {}
-            c_name = c_meta.get("name", c_code)
-            with sw_cols[idx_c]:
-                if st.button(
-                    f"{c_name} ({c_code}) 카드 보기",
-                    key=f"btn_switch_comp_{c_code}",
-                    type="primary" if c_code == curr_target_code else "secondary",
-                    use_container_width=True
-                ):
-                    st.session_state["qa_console_target_code"] = c_code
-                    st.rerun()
+        if compact_split:
+            n_sw = min(2, len(comp_list))
+            sw_cols = st.columns(n_sw, gap="small")
+            for idx_c, c_code in enumerate(comp_list):
+                c_meta = get_stock_metadata(c_code) or {}
+                c_name = c_meta.get("name", c_code)
+                with sw_cols[idx_c % n_sw]:
+                    if st.button(
+                        f"{c_name} ({c_code}) 카드",
+                        key=f"btn_switch_comp_{c_code}",
+                        type="primary" if c_code == curr_target_code else "secondary",
+                        use_container_width=True
+                    ):
+                        st.session_state["qa_console_target_code"] = c_code
+                        st.rerun()
+        else:
+            sw_weights = [1.2] * len(comp_list) + [max(0.2, 6.0 - 1.2 * len(comp_list))]
+            sw_cols = st.columns(sw_weights, gap="small")
+            for idx_c, c_code in enumerate(comp_list):
+                c_meta = get_stock_metadata(c_code) or {}
+                c_name = c_meta.get("name", c_code)
+                with sw_cols[idx_c]:
+                    if st.button(
+                        f"{c_name} ({c_code}) 카드 보기",
+                        key=f"btn_switch_comp_{c_code}",
+                        type="primary" if c_code == curr_target_code else "secondary",
+                        use_container_width=True
+                    ):
+                        st.session_state["qa_console_target_code"] = c_code
+                        st.rerun()
 
     # 4-1. 종목 팩트시트 헤더 박스 (종목명 옆 가격 + 박스 안에 '지금 사도 되나요?', '왜 급등하나요?' 버튼 함께 배치)
     chg_color = "#DC2626" if change_pct > 0 else ("#2563EB" if change_pct < 0 else "#475569")
@@ -3900,33 +4224,56 @@ def render_analyst_factsheet_and_qa_tab():
 
     clicked_qa = None
     with st.container(border=True):
-        hdr_c1, hdr_b1, hdr_b2 = st.columns([3.8, 1.1, 1.1], gap="small")
-        with hdr_c1:
-            st.markdown(
-                f"""
-                <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:2rem; line-height:1.2;">
-                    <span style="font-size:0.78rem; background:#E2E8F0; color:#334155; padding:2px 7px; border-radius:4px; font-weight:700;">{market}</span>
-                    <span style="font-size:1.22rem; font-weight:800; color:#0F172A; margin-left:2px;">{name}</span>
-                    <span style="font-size:0.84rem; color:#64748B; font-weight:600;">({code})</span>
-                    <span style="font-size:0.82rem; color:#0284C7; font-weight:600; margin-left:2px;">{sector}</span>
-                    <span style="font-size:1.25rem; font-weight:800; color:{chg_color}; margin-left:8px;">{close:,.0f}원</span>
-                    <span style="font-size:0.92rem; font-weight:700; color:{chg_color};">({chg_sign}{change_pct:.2f}% · {diff_val:+,.0f}원)</span>
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-        with hdr_b1:
-            is_active_buy = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "buy")
-            if st.button(qa_menus["buy"]["label"], key=f"btn_qa_buy_{curr_target_code}", type="primary" if is_active_buy else "secondary", use_container_width=True):
-                clicked_qa = "buy"
-        with hdr_b2:
-            is_active_why = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "why")
-            if st.button(qa_menus["why"]["label"], key=f"btn_qa_why_{curr_target_code}", type="primary" if is_active_why else "secondary", use_container_width=True):
-                clicked_qa = "why"
+        _title_html = (
+            f"""
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px 6px; min-height:2rem; line-height:1.25;">
+                <span style="font-size:0.76rem; background:#E2E8F0; color:#334155; padding:2px 6px; border-radius:4px; font-weight:700;">{market}</span>
+                <span style="font-size:1.12rem; font-weight:800; color:#0F172A; margin-left:1px;">{name}</span>
+                <span style="font-size:0.82rem; color:#64748B; font-weight:600;">({code})</span>
+                <span style="font-size:0.78rem; color:#0284C7; font-weight:600;">{sector}</span>
+                <span style="font-size:1.14rem; font-weight:800; color:{chg_color}; margin-left:4px;">{close:,.0f}원</span>
+                <span style="font-size:0.86rem; font-weight:700; color:{chg_color};">({chg_sign}{change_pct:.2f}% · {diff_val:+,.0f}원)</span>
+            </div>
+            """
+            if compact_split
+            else f"""
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-height:2rem; line-height:1.2;">
+                <span style="font-size:0.78rem; background:#E2E8F0; color:#334155; padding:2px 7px; border-radius:4px; font-weight:700;">{market}</span>
+                <span style="font-size:1.22rem; font-weight:800; color:#0F172A; margin-left:2px;">{name}</span>
+                <span style="font-size:0.84rem; color:#64748B; font-weight:600;">({code})</span>
+                <span style="font-size:0.82rem; color:#0284C7; font-weight:600; margin-left:2px;">{sector}</span>
+                <span style="font-size:1.25rem; font-weight:800; color:{chg_color}; margin-left:8px;">{close:,.0f}원</span>
+                <span style="font-size:0.92rem; font-weight:700; color:{chg_color};">({chg_sign}{change_pct:.2f}% · {diff_val:+,.0f}원)</span>
+            </div>
+            """
+        )
+        if compact_split:
+            st.markdown(_title_html, unsafe_allow_html=True)
+            hdr_b1, hdr_b2 = st.columns(2, gap="small")
+            with hdr_b1:
+                is_active_buy = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "buy")
+                if st.button(qa_menus["buy"]["label"], key=f"btn_qa_buy_{curr_target_code}", type="primary" if is_active_buy else "secondary", use_container_width=True):
+                    clicked_qa = "buy"
+            with hdr_b2:
+                is_active_why = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "why")
+                if st.button(qa_menus["why"]["label"], key=f"btn_qa_why_{curr_target_code}", type="primary" if is_active_why else "secondary", use_container_width=True):
+                    clicked_qa = "why"
+        else:
+            hdr_c1, hdr_b1, hdr_b2 = st.columns([3.8, 1.1, 1.1], gap="small")
+            with hdr_c1:
+                st.markdown(_title_html, unsafe_allow_html=True)
+            with hdr_b1:
+                is_active_buy = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "buy")
+                if st.button(qa_menus["buy"]["label"], key=f"btn_qa_buy_{curr_target_code}", type="primary" if is_active_buy else "secondary", use_container_width=True):
+                    clicked_qa = "buy"
+            with hdr_b2:
+                is_active_why = st.session_state.get("qa_has_active_result", True) and (st.session_state[qa_active_q_key] == "why")
+                if st.button(qa_menus["why"]["label"], key=f"btn_qa_why_{curr_target_code}", type="primary" if is_active_why else "secondary", use_container_width=True):
+                    clicked_qa = "why"
 
         st.markdown(
             f"""
-            <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:2px; font-size:0.78rem; color:#475569; border-top:1px dashed #CBD5E1; padding-top:6px; line-height:1.4;">
+            <div style="display:flex; gap:{'6px 12px' if compact_split else '16px'}; flex-wrap:wrap; margin-top:4px; font-size:{'0.74rem' if compact_split else '0.78rem'}; color:#475569; border-top:1px dashed #CBD5E1; padding-top:6px; line-height:1.4;">
                 <span>시가: <strong>{open_p:,.0f}원</strong> ({open_pct:+.2f}%)</span>
                 <span>고가: <strong>{high_p:,.0f}원</strong> ({high_pct:+.2f}%)</span>
                 <span>저가: <strong>{low_p:,.0f}원</strong> ({low_pct:+.2f}%)</span>
@@ -4045,7 +4392,15 @@ def render_analyst_factsheet_and_qa_tab():
             st.markdown(st.session_state[cache_key][q_chart])
 
     # 5. Action Toolbar (Watchlist, Backtest, Screener)
-    act_c1, act_c2, act_c3, act_c4 = st.columns([2.0, 2.0, 2.0, 4.0])
+    _verif_tab_name = get_tab_name("verification")
+    _wl_tab_name = get_tab_name("watchlist")
+    _verif_num = _verif_tab_name.split(".")[0].strip()
+    _wl_num = _wl_tab_name.split(".")[0].strip()
+    if compact_split:
+        act_c1, act_c2, act_c3 = st.columns(3, gap="small")
+        act_c4 = None
+    else:
+        act_c1, act_c2, act_c3, act_c4 = st.columns([2.0, 2.0, 2.0, 4.0])
     is_in_watchlist = False
     try:
         with get_db_connection() as conn:
@@ -4057,7 +4412,7 @@ def render_analyst_factsheet_and_qa_tab():
 
     with act_c1:
         if is_in_watchlist:
-            if st.button("관심종목에서 해제", key=f"btn_tab2_del_wl_{code}", use_container_width=True):
+            if st.button("관심종목 해제" if compact_split else "관심종목에서 해제", key=f"btn_tab2_del_wl_{code}", use_container_width=True):
                 with get_db_connection() as conn:
                     cur = conn.cursor()
                     cur.execute("DELETE FROM watchlist WHERE code = ?", (code,))
@@ -4066,36 +4421,34 @@ def render_analyst_factsheet_and_qa_tab():
                 st.toast(f"{name} 관심종목에서 삭제되었습니다.")
                 st.rerun()
         else:
-            if st.button("관심종목에 추가", type="primary", key=f"btn_tab2_add_wl_{code}", use_container_width=True):
+            if st.button("관심종목 추가" if compact_split else "관심종목에 추가", type="primary", key=f"btn_tab2_add_wl_{code}", use_container_width=True):
                 batch_add_to_watchlist([code])
                 st.cache_data.clear()
                 st.toast(f"{name} 관심종목에 등록되었습니다!")
                 st.rerun()
 
     with act_c2:
-        if st.button("4번 5년 백테스트 검증", key=f"btn_tab2_to_bt_{code}", use_container_width=True):
+        if st.button(f"{_verif_num}번 백테스트 검증" if compact_split else f"{_verif_num}번 5년 백테스트 검증", key=f"btn_tab2_to_bt_{code}", use_container_width=True):
             st.session_state["target_backtest_code"] = code
             st.session_state["verif_pipeline_mode_sel"] = "과거 5년 워크포워드 & KODEX 200 벤치마크 검증 (종목별 95% 신뢰구간 시뮬레이션)"
-            st.session_state["pending_active_tab"] = main_tab_names[3]
-            st.toast(f"{name} 백테스트 설정 완료! 4번 통합 성과 검증 탭을 확인하세요.")
+            st.session_state["pending_active_tab"] = _verif_tab_name
+            st.toast(f"{name} 백테스트 설정 완료! {_verif_tab_name} 탭을 확인하세요.")
             st.rerun()
 
     with act_c3:
-        if st.button("3번 관심종목 탭으로 이동", key=f"btn_tab2_to_wl_{code}", use_container_width=True):
-            st.session_state["pending_active_tab"] = main_tab_names[2]
+        if st.button(f"{_wl_num}번 관심종목 이동" if compact_split else f"{_wl_num}번 관심종목 탭으로 이동", key=f"btn_tab2_to_wl_{code}", use_container_width=True):
+            st.session_state["pending_active_tab"] = _wl_tab_name
             st.rerun()
 
-    with act_c4:
+    if act_c4 is not None:
+        with act_c4:
+            st.caption("※ 시세 및 퀀트 지표는 실시간 장중 호가와 내장 알고리즘으로 동기화됩니다.")
+    else:
         st.caption("※ 시세 및 퀀트 지표는 실시간 장중 호가와 내장 알고리즘으로 동기화됩니다.")
 
 
-main_tab_names = [
-    "1. 스크리너",
-    "2. Q&A",
-    "3. 관심종목",
-    "4. 검증 및 최적화",
-    "5. 비트코인",
-]
+is_mobile_client = detect_is_mobile_client()
+main_tab_names = list(MOBILE_TAB_NAMES if is_mobile_client else PC_TAB_NAMES)
 
 
 @st.fragment(run_every="10s")
@@ -4371,18 +4724,10 @@ if "pending_active_tab" in st.session_state:
     st.session_state["main_active_tab_nav"] = st.session_state.pop("pending_active_tab")
 
 if "main_active_tab_nav" in st.session_state:
-    _cur_nav = str(st.session_state["main_active_tab_nav"])
-    if _cur_nav not in main_tab_names:
-        if any(w in _cur_nav for w in ["5", "비트코인", "BTC", "bitcoin", "HMM"]):
-            st.session_state["main_active_tab_nav"] = main_tab_names[4]
-        elif any(w in _cur_nav for w in ["4", "검증", "최적화", "다이어리", "워크포워드"]):
-            st.session_state["main_active_tab_nav"] = main_tab_names[3]
-        elif any(w in _cur_nav for w in ["3", "관심", "스코어보드"]):
-            st.session_state["main_active_tab_nav"] = main_tab_names[2]
-        elif any(w in _cur_nav for w in ["2", "애널리스트", "팩트시트", "Q&A"]):
-            st.session_state["main_active_tab_nav"] = main_tab_names[1]
-        else:
-            st.session_state["main_active_tab_nav"] = main_tab_names[0]
+    st.session_state["main_active_tab_nav"] = resolve_main_tab_nav(
+        st.session_state["main_active_tab_nav"],
+        main_tab_names
+    )
 else:
     st.session_state["main_active_tab_nav"] = main_tab_names[0]
 
@@ -4444,13 +4789,25 @@ def render_top_realtime_market_alert_banner():
 
 render_top_realtime_market_alert_banner()
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(main_tab_names, default=main_tab_names[0], key="main_active_tab_nav", on_change="rerun")
+if is_mobile_client:
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(main_tab_names, default=main_tab_names[0], key="main_active_tab_nav", on_change="rerun")
+else:
+    tab1, tab3, tab4, tab5 = st.tabs(main_tab_names, default=main_tab_names[0], key="main_active_tab_nav", on_change="rerun")
+    tab2 = None
 
 
 # =========================================================
-# TAB 1: 시장 전체 익일 상승 후보 & 고확신 스크리너
+# TAB 1: 시장 전체 익일 상승 후보 & 고확신 스크리너 (PC: 2:1 스크리너 + Q&A 분할)
 # =========================================================
-with tab1:
+if not is_mobile_client:
+    _pc_split_outer = tab1.container(key="pc_screener_qa_split")
+    _pc_col_sc, _pc_col_qa = _pc_split_outer.columns([2, 1], gap="medium")
+    _tab1_screener_ctx = _pc_col_sc.container(key="pc_split_screener_pane")
+else:
+    _pc_col_qa = None
+    _tab1_screener_ctx = tab1
+
+with _tab1_screener_ctx:
     render_domestic_market_ticker_bar()
     render_us_market_macro_bar()
 
@@ -5017,7 +5374,10 @@ with tab1:
 
     # 2) 전 전략 모드 공통 스크리너 필터 파라미터 툴바 ([스크리너 필터 설정] 전 상장사 전수조사 기본 세팅 & 접기 적용)
     with st.expander(f"[스크리너 필터 설정] {st.session_state.get('sc_scope_sel', full_scope_default)} · {now_str} {rec_time['slot_name']} ({rec_time['badge_desc']} 자동 세팅됨)", expanded=False):
-        f_hdr_c1, f_hdr_c2 = st.columns([4.2, 1.3])
+        if not is_mobile_client:
+            f_hdr_c1, f_hdr_c2 = st.columns([3.5, 1.5], gap="small")
+        else:
+            f_hdr_c1, f_hdr_c2 = st.columns([4.2, 1.3])
         with f_hdr_c1:
             st.markdown(
                 f'<div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; padding-top:4px; line-height:1.4;">'
@@ -5040,7 +5400,11 @@ with tab1:
                 st.toast(f"현재 시각({now_str}) {sc_mode} 권장 설정이 자동 적용되었습니다.")
                 st.rerun()
 
-        sc_c1, sc_c2, sc_c3, sc_c4, sc_c5 = st.columns([1.1, 1.4, 1.2, 1.2, 1.1])
+        if not is_mobile_client:
+            sc_c1, sc_c2, sc_c3 = st.columns([1.0, 1.9, 1.2], gap="small")
+            sc_c4, sc_c5 = st.columns([1.5, 1.5], gap="small")
+        else:
+            sc_c1, sc_c2, sc_c3, sc_c4, sc_c5 = st.columns([1.1, 1.4, 1.2, 1.2, 1.1])
 
         with sc_c1:
             target_market = st.selectbox(
@@ -5329,7 +5693,11 @@ with tab1:
 
         # Filter & View Toolbar
         with st.container(key="sc_filter_toolbar"):
-            sc_t1, sc_t2, sc_t3, sc_t4, sc_t5 = st.columns([1.8, 1.6, 1.5, 1.1, 1.6])
+            if not is_mobile_client:
+                sc_t1, sc_t2, sc_t3 = st.columns([1.9, 1.6, 1.3], gap="small")
+                sc_t4, sc_t5 = st.columns([1.0, 2.6], gap="small")
+            else:
+                sc_t1, sc_t2, sc_t3, sc_t4, sc_t5 = st.columns([1.8, 1.6, 1.5, 1.1, 1.6])
             with sc_t1:
                 sc_timing_options = [
                     "장중 실시간 (09:10~14:30) 당일단타 후보",
@@ -5567,6 +5935,14 @@ with tab1:
                     sel_sc = df_sc_disp.iloc[sel_sc_rows[0]]
 
                 st.session_state["qa_selected_stock_code"] = sel_sc["code"]
+                if not is_mobile_client:
+                    _sel_sc_code_norm = str(sel_sc["code"]).strip().zfill(6)
+                    if st.session_state.get("_pc_last_synced_sc_code") != _sel_sc_code_norm:
+                        st.session_state["_pc_last_synced_sc_code"] = _sel_sc_code_norm
+                        st.session_state["qa_console_target_code"] = _sel_sc_code_norm
+                        st.session_state["qa_view_mode"] = "stock"
+                        st.session_state["qa_compared_codes"] = []
+                        st.session_state["qa_has_active_result"] = True
                 st.markdown(f"### 선택 후보 종목 정밀 진단: **{sel_sc['name']}** (`{sel_sc['code']}`)")
 
                 # 1. Detailed Selection Reason & Fact Check Box
@@ -5634,7 +6010,12 @@ with tab1:
                     st.success(f"**[매수 타이밍: 마감 직전 15:20 종가 진입]** {sel_sc['name']}은 당일 거래대금 폭발 주도 대장주입니다. 15:20 동시호가 종가 매수 후 1~2일 내 **장중 +5.0% 도달 시 즉시 자동 익절** **목표익절가 {target_tp_val:,.0f}원(+5.0%) / 손절가 {target_sl_val:,.0f}원(-4.0%)**")
 
                 # 3. Numeric Metrics & Actions
-                insp_c1, insp_c2, insp_c3, insp_c4, insp_btn1, insp_btn2 = st.columns([2, 2, 2, 2, 2.5, 2])
+                _verif_tab_sc = get_tab_name("verification")
+                _qa_tab_sc = get_tab_name("qa")
+                if not is_mobile_client:
+                    insp_c1, insp_c2, insp_c3, insp_c4 = st.columns(4, gap="small")
+                else:
+                    insp_c1, insp_c2, insp_c3, insp_c4, insp_btn1, insp_btn2 = st.columns([2, 2, 2, 2, 2.5, 2])
                 with insp_c1:
                     st.metric("익일 전망 스코어", f"{sel_sc['score']:.1f}점", delta=sel_sc['label'])
                 with insp_c2:
@@ -5648,21 +6029,31 @@ with tab1:
                 with insp_c4:
                     st.metric("원칙 손절가", f"{target_sl_val:,.0f}원", delta=f"-{sel_sc['sl_pct']:.1f}%")
 
+                if not is_mobile_client:
+                    insp_btn1, insp_btn2 = st.columns(2, gap="small")
                 with insp_btn1:
-                    st.markdown("<br>", unsafe_allow_html=True)
+                    if is_mobile_client:
+                        st.markdown("<br>", unsafe_allow_html=True)
                     if st.button(f"{sel_sc['name']} 7년 백테스트 실행", type="primary", key=f"bt_sc_btn_{sel_sc['code']}", use_container_width=True):
                         st.session_state["target_backtest_code"] = sel_sc["code"]
                         st.session_state["verif_pipeline_mode_sel"] = "과거 5년 워크포워드 & KODEX 200 벤치마크 검증 (종목별 95% 신뢰구간 시뮬레이션)"
-                        st.session_state["pending_active_tab"] = main_tab_names[3]
-                        st.toast(f"{sel_sc['name']} 백테스트 설정 완료! 4번 통합 성과 검증 탭을 확인하세요.")
+                        st.session_state["pending_active_tab"] = _verif_tab_sc
+                        st.toast(f"{sel_sc['name']} 백테스트 설정 완료! {_verif_tab_sc} 탭을 확인하세요.")
                         st.rerun()
                 with insp_btn2:
-                    st.markdown("<br>", unsafe_allow_html=True)
-                    if st.button("2번 애널리스트 콘솔 이동", key=f"btn_insp_to_tab2_{sel_sc['code']}", use_container_width=True):
+                    if is_mobile_client:
+                        st.markdown("<br>", unsafe_allow_html=True)
+                    _qa_btn_label = "우측 Q&A 패널에 불러오기" if not is_mobile_client else "2번 애널리스트 콘솔 이동"
+                    if st.button(_qa_btn_label, key=f"btn_insp_to_tab2_{sel_sc['code']}", use_container_width=True):
                         st.session_state["qa_console_target_code"] = sel_sc["code"]
+                        st.session_state["qa_view_mode"] = "stock"
+                        st.session_state["qa_compared_codes"] = []
                         st.session_state["qa_has_active_result"] = True
-                        st.session_state["pending_active_tab"] = main_tab_names[1]
-                        st.toast(f"{sel_sc['name']} 2번 수석 애널리스트 콘솔로 이동합니다.")
+                        if is_mobile_client:
+                            st.session_state["pending_active_tab"] = _qa_tab_sc
+                            st.toast(f"{sel_sc['name']} 2번 수석 애널리스트 콘솔로 이동합니다.")
+                        else:
+                            st.toast(f"{sel_sc['name']} 종목이 우측 Q&A 패널에 반영되었습니다.")
                         st.rerun()
 
                 # 4. Technical Indicator Breakdown Cards
@@ -5702,8 +6093,9 @@ with tab1:
                 except Exception:
                     pass
 
-                st.markdown("---")
-                render_quant_analyst_qa_box(sel_sc, key_suffix="insp")
+                if is_mobile_client:
+                    st.markdown("---")
+                    render_quant_analyst_qa_box(sel_sc, key_suffix="insp")
 
         # -------------------------------------------------
         # Screener View B: Paginated Cards View
@@ -5719,9 +6111,12 @@ with tab1:
             start_sc = (sc_curr_page - 1) * card_page_size
             end_sc = min(start_sc + card_page_size, total_sc_items)
             paged_sc_cards = df_sc_disp.iloc[start_sc:end_sc].reset_index(drop=True)
-            card_cols = st.columns(3)
+            _card_col_count = 2 if not is_mobile_client else 3
+            card_cols = st.columns(_card_col_count, gap="small")
+            _verif_tab_card = get_tab_name("verification")
+            _qa_tab_card = get_tab_name("qa")
             for i, (_, srow) in enumerate(paged_sc_cards.iterrows()):
-                with card_cols[i % 3]:
+                with card_cols[i % _card_col_count]:
                     with st.container(border=True):
                         st.markdown(f"**{srow['name']}** (`{srow['code']}`)")
                         st.caption(f"{srow['market']} | {srow['sector']} | {srow['strategy_tag']}")
@@ -5743,7 +6138,7 @@ with tab1:
                             for crit in srow.get('reason_criteria', []):
                                 st.markdown(f"<div style='font-size:0.77rem; line-height:1.35; color:#475569;'>• {crit}</div>", unsafe_allow_html=True)
 
-                        c_b1, c_b2, c_b3 = st.columns(3)
+                        c_b1, c_b2, c_b3 = st.columns(3, gap="small")
                         with c_b1:
                             if st.button("관심추가", key=f"card_add_sc_{srow['code']}_{i}", use_container_width=True):
                                 batch_add_to_watchlist([srow['code']])
@@ -5754,21 +6149,27 @@ with tab1:
                             if st.button("백테스트", key=f"card_bt_sc_{srow['code']}_{i}", use_container_width=True):
                                 st.session_state["target_backtest_code"] = srow["code"]
                                 st.session_state["verif_pipeline_mode_sel"] = "과거 5년 워크포워드 & KODEX 200 벤치마크 검증 (종목별 95% 신뢰구간 시뮬레이션)"
-                                st.session_state["pending_active_tab"] = main_tab_names[3]
-                                st.toast(f"{srow['name']} 백테스트 설정 완료! 4번 통합 성과 검증 탭을 확인하세요.")
+                                st.session_state["pending_active_tab"] = _verif_tab_card
+                                st.toast(f"{srow['name']} 백테스트 설정 완료! {_verif_tab_card} 탭을 확인하세요.")
                                 st.rerun()
                         with c_b3:
-                            if st.button("수석 애널리스트 Q&A", key=f"card_qa_sc_{srow['code']}_{i}", use_container_width=True):
+                            _card_qa_lbl = "Q&A 분석" if not is_mobile_client else "수석 애널리스트 Q&A"
+                            if st.button(_card_qa_lbl, key=f"card_qa_sc_{srow['code']}_{i}", use_container_width=True):
                                 st.session_state["qa_console_target_code"] = srow["code"]
+                                st.session_state["qa_view_mode"] = "stock"
+                                st.session_state["qa_compared_codes"] = []
                                 st.session_state["qa_has_active_result"] = True
-                                st.session_state["pending_active_tab"] = main_tab_names[1]
-                                st.toast(f"{srow['name']} 2번 수석 애널리스트 콘솔로 이동합니다.")
+                                if is_mobile_client:
+                                    st.session_state["pending_active_tab"] = _qa_tab_card
+                                    st.toast(f"{srow['name']} 2번 수석 애널리스트 콘솔로 이동합니다.")
+                                else:
+                                    st.toast(f"{srow['name']} 종목이 우측 Q&A 패널에 반영되었습니다.")
                                 st.rerun()
 
         # -------------------------------------------------
-        # Screener Section C: AI Quant Analyst Q&A
+        # Screener Section C: AI Quant Analyst Q&A (Mobile only; PC shows full Q&A panel on the right 1/3 split)
         # -------------------------------------------------
-        if not df_sc_disp.empty:
+        if is_mobile_client and not df_sc_disp.empty:
             qa_stock_row = None
             if "qa_selected_stock_code" in st.session_state:
                 raw_sel = str(st.session_state["qa_selected_stock_code"]).strip()
@@ -5786,10 +6187,14 @@ with tab1:
                 render_quant_analyst_qa_box(qa_stock_row, key_suffix="hub")
 
 # =========================================================
-# TAB 2: Q&A
+# Q&A CONSOLE: PC -> Tab 1 Right 1/3 Split Pane | Mobile -> Tab 2
 # =========================================================
-with tab2:
-    render_analyst_factsheet_and_qa_tab()
+if not is_mobile_client and _pc_col_qa is not None:
+    with _pc_col_qa.container(key="pc_split_qa_pane"):
+        render_analyst_factsheet_and_qa_tab(compact_split=True)
+elif tab2 is not None:
+    with tab2:
+        render_analyst_factsheet_and_qa_tab(compact_split=False)
 
 
 # =========================================================
@@ -6200,21 +6605,26 @@ with tab3:
                     ana_gain = sel_row.get("analyzed_gain_pct", sel_row.get("tp_pct", 0.0))
                     st.metric("분석 상승률 / 손절", f"+{ana_gain:.1f}% / -{sel_row['sl_pct']:.1f}%")
 
+                _verif_tab_wl = get_tab_name("verification")
+                _qa_tab_wl = get_tab_name("qa")
                 with insp_btn1:
                     st.markdown("<br>", unsafe_allow_html=True)
                     if st.button(f"{sel_row['name']} 7년 백테스트 실행", type="primary", key=f"bt_wl_btn_{sel_row['code']}", use_container_width=True):
                         st.session_state["target_backtest_code"] = sel_row["code"]
                         st.session_state["verif_pipeline_mode_sel"] = "과거 5년 워크포워드 & KODEX 200 벤치마크 검증 (종목별 95% 신뢰구간 시뮬레이션)"
-                        st.session_state["pending_active_tab"] = main_tab_names[3]
-                        st.toast(f"{sel_row['name']} 백테스트 설정 완료! 4번 통합 성과 검증 탭을 확인하세요.")
+                        st.session_state["pending_active_tab"] = _verif_tab_wl
+                        st.toast(f"{sel_row['name']} 백테스트 설정 완료! {_verif_tab_wl} 탭을 확인하세요.")
                         st.rerun()
                 with insp_btn2:
                     st.markdown("<br>", unsafe_allow_html=True)
-                    if st.button("2번 애널리스트 Q&A", key=f"btn_wl_to_qa_{sel_row['code']}", use_container_width=True):
+                    _wl_qa_btn_lbl = "애널리스트 Q&A" if not is_mobile_client else "2번 애널리스트 Q&A"
+                    if st.button(_wl_qa_btn_lbl, key=f"btn_wl_to_qa_{sel_row['code']}", use_container_width=True):
                         st.session_state["qa_console_target_code"] = sel_row["code"]
+                        st.session_state["qa_view_mode"] = "stock"
+                        st.session_state["qa_compared_codes"] = []
                         st.session_state["qa_has_active_result"] = True
-                        st.session_state["pending_active_tab"] = main_tab_names[1]
-                        st.toast(f"{sel_row['name']} 2번 수석 애널리스트 콘솔로 이동합니다.")
+                        st.session_state["pending_active_tab"] = _qa_tab_wl
+                        st.toast(f"{sel_row['name']} 수석 애널리스트 Q&A로 이동합니다.")
                         st.rerun()
                 with insp_btn3:
                     st.markdown("<br>", unsafe_allow_html=True)
@@ -6284,10 +6694,11 @@ with tab3:
                         btn_c1, btn_c2 = st.columns(2)
                         with btn_c1:
                             if st.button("백테스트", key=f"bt_card_{item['code']}", use_container_width=True):
+                                _verif_tab_wl_card = get_tab_name("verification")
                                 st.session_state["target_backtest_code"] = item["code"]
                                 st.session_state["verif_pipeline_mode_sel"] = "과거 5년 워크포워드 & KODEX 200 벤치마크 검증 (종목별 95% 신뢰구간 시뮬레이션)"
-                                st.session_state["pending_active_tab"] = main_tab_names[3]
-                                st.toast(f"{item['name']} 백테스트 설정됨! 4번 통합 성과 검증 탭을 확인하세요.")
+                                st.session_state["pending_active_tab"] = _verif_tab_wl_card
+                                st.toast(f"{item['name']} 백테스트 설정됨! {_verif_tab_wl_card} 탭을 확인하세요.")
                                 st.rerun()
                         with btn_c2:
                             if st.button("삭제", key=f"del_card_{item['code']}", use_container_width=True):
@@ -6627,9 +7038,10 @@ def render_unified_verification_and_tuning_section():
         prev_tab = st.session_state.get("_last_seen_tab_nav")
         is_completed = bool(st.session_state.get("val_opt_completed") or st.session_state.get("last_master_run_at"))
 
-        # Trigger condition: entered Tab 4 from another tab, or forced, or never ran in session
-        is_tab4_active = (cur_nav == main_tab_names[3])
-        just_switched = is_tab4_active and (prev_tab != main_tab_names[3])
+        # Trigger condition: entered Verification tab from another tab, or forced, or never ran in session
+        _verif_tab_active_label = get_tab_name("verification")
+        is_tab4_active = (cur_nav == _verif_tab_active_label)
+        just_switched = is_tab4_active and (prev_tab != _verif_tab_active_label)
         never_ran = is_tab4_active and not bool(st.session_state.get("tab4_session_executed", False))
         forced_run = bool(st.session_state.pop("_force_tab4_run", False))
 
