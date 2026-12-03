@@ -5331,16 +5331,18 @@ with tab1:
         with st.container(key="sc_filter_toolbar"):
             sc_t1, sc_t2, sc_t3, sc_t4, sc_t5 = st.columns([1.8, 1.6, 1.5, 1.1, 1.6])
             with sc_t1:
+                sc_timing_options = [
+                    "장중 실시간 (09:10~14:30) 당일단타 후보",
+                    "전체 타이밍",
+                    "장전 시초가 공략 후보",
+                    "장초 (09:00 시초가) 스나이퍼 후보",
+                    "마감 직전 (15:20 종가) 5%급등 후보"
+                ]
+                if st.session_state.get("sc_timing_sel") not in sc_timing_options:
+                    st.session_state["sc_timing_sel"] = "장중 실시간 (09:10~14:30) 당일단타 후보"
                 sc_timing_filter = st.selectbox(
                     "매수 타이밍 분류 필터",
-                    [
-                        "전체 타이밍",
-                        "장전 시초가 공략 후보",
-                        "장중 실시간 (09:10~14:30) 당일단타 후보",
-                        "장초 (09:00 시초가) 스나이퍼 후보",
-                        "마감 직전 (15:20 종가) 5%급등 후보"
-                    ],
-                    index=0,
+                    sc_timing_options,
                     key="sc_timing_sel"
                 )
             with sc_t2:
