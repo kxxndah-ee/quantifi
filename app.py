@@ -2782,42 +2782,62 @@ def _get_stock_factsheet_payload_cached(code: str) -> Dict[str, Any]:
     is_surge_5pct = False
     is_sniper = False
     is_closing_bet = False
+    dt_res = None
+    s5_res = None
+    snp_res = None
+    cb_res = None
 
-    if df is not None and not df.empty and len(df) >= 30:
+    if df is not None and not df.empty and len(df) >= 20:
         try:
-            if evaluate_intraday_daytrade_candidate(df, bm_ohlcv, min_today_val_krw=10_000_000_000):
+            dt_res = evaluate_intraday_daytrade_candidate(df, None, min_today_val_krw=10_000_000_000)
+            if dt_res:
                 is_daytrade = True
-            if evaluate_5pct_surge_candidate(df, bm_ohlcv, min_today_val_krw=10_000_000_000, min_day_return=8.0):
+            s5_res = evaluate_5pct_surge_candidate(df, None, min_today_val_krw=10_000_000_000, min_day_return=8.0)
+            if s5_res:
                 is_surge_5pct = True
-            if evaluate_sniper_candidate(df, bm_ohlcv, min_daily_val_krw=5_000_000_000):
+            snp_res = evaluate_sniper_candidate(df, bm_ohlcv, min_daily_val_krw=5_000_000_000)
+            if snp_res:
                 is_sniper = True
-            if evaluate_closing_bet_candidate(df, min_today_val_krw=10_000_000_000):
+            cb_res = evaluate_closing_bet_candidate(df, None, min_today_val_krw=10_000_000_000)
+            if cb_res:
                 is_closing_bet = True
         except Exception:
             pass
 
-    if is_daytrade:
-        strategy_tag = "실시간 당일 단타 (당일 +5% 익절)"
-        tp_pct = 5.0
-        sl_pct = 2.5
+    if is_daytrade and dt_res:
+        strategy_tag = dt_res.get("name_tag") or "실시간 당일 단타 (당일 +5% 익절)"
+        if _safe_float_val(dt_res.get("score"), 0.0) > score:
+            score = _safe_float_val(dt_res.get("score"), score)
+            label = str(dt_res.get("label") or "강세(당일단타)")
+        tp_pct = _safe_float_val(dt_res.get("tp_pct"), 5.0)
+        sl_pct = _safe_float_val(dt_res.get("sl_pct"), 2.5)
         reason_core = "장중 거래대금 급증 및 주도 수급 유입으로 당일 내 변동성 상방 확장 조건 충족"
-        rule_note = "1단계: 시초 갭하락(-0.8% 이하) 시 취소 | 2단계: +2.0%~+2.5% 도달 시 50% 분할익절 & 본전스탑 | 3단계: 장중 +5% 목표 익절 / 15:15 종가 전량 청산 (손절 -2.5%)"
-    elif is_surge_5pct:
-        strategy_tag = "5% 급등 타겟 (1~2일 스윙)"
-        tp_pct = 5.0
-        sl_pct = 4.0
+        rule_note = dt_res.get("rule_note") or "1단계: 시초 갭하락(-0.8% 이하) 시 취소 | 2단계: +2.0%~+2.5% 도달 시 50% 분할익절 & 본전스탑 | 3단계: 장중 +5% 목표 익절 / 15:15 종가 전량 청산 (손절 -2.5%)"
+    elif is_surge_5pct and s5_res:
+        strategy_tag = s5_res.get("name_tag") or "5% 급등 타겟 (1~2일 스윙)"
+        if _safe_float_val(s5_res.get("score"), 0.0) > score:
+            score = _safe_float_val(s5_res.get("score"), score)
+            label = str(s5_res.get("label") or "초강세(5%타겟)")
+        tp_pct = _safe_float_val(s5_res.get("tp_pct"), 5.0)
+        sl_pct = _safe_float_val(s5_res.get("sl_pct"), 4.0)
         reason_core = "전일비 거래량 폭발 및 장대 양봉 돌파 모멘텀 발생"
         rule_note = "15:20~15:30 분할 진입 권장, 1~2거래일 내 +5.0% 익절 목표, -4.0% 이탈 시 기계적 손절"
-    elif is_closing_bet:
-        strategy_tag = "주도주 종가배팅 (익일 시초 갭)"
-        tp_pct = 1.5
-        sl_pct = 2.0
+    elif is_closing_bet and cb_res:
+        strategy_tag = cb_res.get("name_tag") or "주도주 종가배팅 (익일 시초 갭)"
+        if _safe_float_val(cb_res.get("score"), 0.0) > score:
+            score = _safe_float_val(cb_res.get("score"), score)
+            label = str(cb_res.get("label") or "강세(종가배팅)")
+        tp_pct = _safe_float_val(cb_res.get("tp_pct"), 3.0)
+        sl_pct = _safe_float_val(cb_res.get("sl_pct"), 1.8)
         reason_core = "마감 직전 거래대금 상위 및 윗꼬리 적은 강력한 일봉 캔들 유지"
         rule_note = "15:20~15:30 종가 매수 후 익일 동시호가~시초가 +1.5% 갭상승 구간에서 전량 차익 실현"
-    elif is_sniper:
-        strategy_tag = "스나이퍼 고확신 (눌림목 반등)"
-        tp_pct = 1.2
-        sl_pct = 2.0
+    elif is_sniper and snp_res:
+        strategy_tag = snp_res.get("name_tag") or "스나이퍼 고확신 (눌림목 반등)"
+        if _safe_float_val(snp_res.get("score"), 0.0) > score:
+            score = _safe_float_val(snp_res.get("score"), score)
+            label = str(snp_res.get("label") or "강세(스나이퍼)")
+        tp_pct = _safe_float_val(snp_res.get("tp_pct"), 3.0)
+        sl_pct = _safe_float_val(snp_res.get("sl_pct"), 2.0)
         reason_core = "20일 이동평균선 지지 반등 및 과매도 해소 구간"
         rule_note = "09:00 시초가 직후 15분봉 지지 확인 후 진입, 목표가 도달 시 즉시 분할 익절"
     elif score >= 70.0:
@@ -5474,54 +5494,14 @@ with tab1:
                     multi_q = "선택 종목 중 당일 현시각 이후 가장 많이 오를 것으로 예상되는 종목은?"
                     ranked_multi = rank_stocks_for_intraday_upside(sel_stock_dicts, question=multi_q)
 
-                    st.markdown(f"### 복수 선택 종목 — 당일 최대 예상 상승률 1위 분석 (총 **{len(sel_sc_df)}**개 선택)")
+                    st.markdown(f"### 복수 선택 종목 — 현시각 이후 상승전망 자동 비교 (총 **{len(sel_sc_df)}**개 선택)")
 
                     if ranked_multi:
                         top_m = ranked_multi[0]
-                        second_m = ranked_multi[1] if len(ranked_multi) > 1 else top_m
-                        up_gap = top_m["expected_upside_pct"] - second_m["expected_upside_pct"]
 
-                        st.success(
-                            f"**[당일 최대 상승 예상 1위] {top_m['name']} ({top_m['code']})** — "
-                            f"현시각 이후 예상 상승률 **+{top_m['expected_upside_pct']:.1f}%** (예상 타겟가 **약 {top_m['expected_target_price']:,.0f}원**, 2위 {second_m['name']} 대비 **+{up_gap:.1f}%p 우위**) | "
-                            f"익일 스코어 **{top_m['score']:.1f}점** | 장중 고가 지지력 **{top_m['candle_support_pct']:.1f}%** | 상한가 잔여 룸 **+{top_m['max_circuit_room']:.1f}%**"
-                        )
-
-                        # Ranking comparison table for all selected stocks
-                        rank_rows = []
-                        for m in ranked_multi:
-                            rank_rows.append({
-                                "순위": f"{m['rank']}위",
-                                "종목명": m["name"],
-                                "코드": m["code"],
-                                "현재가": m["close"],
-                                "당일 등락률(%)": m["change_pct"],
-                                "현시각 이후 예상 상승률(%)": m["expected_upside_pct"],
-                                "예상 타겟가": m["expected_target_price"],
-                                "익일 스코어": m["score"],
-                                "장중 지지력(%)": m["candle_support_pct"],
-                                "거래량비(배)": m["vol_ratio"],
-                                "상한가 잔여룸(%)": m["max_circuit_room"],
-                            })
-                        st.dataframe(
-                            pd.DataFrame(rank_rows),
-                            column_config={
-                                "현재가": st.column_config.NumberColumn("현재가", format="%,d원"),
-                                "당일 등락률(%)": st.column_config.NumberColumn("당일 등락률(%)", format="%+.2f%%"),
-                                "현시각 이후 예상 상승률(%)": st.column_config.NumberColumn("현시각 이후 예상 상승률(%)", format="+%.1f%%"),
-                                "예상 타겟가": st.column_config.NumberColumn("예상 타겟가", format="%,d원"),
-                                "익일 스코어": st.column_config.NumberColumn("익일 스코어", format="%.1f점"),
-                                "장중 지지력(%)": st.column_config.NumberColumn("장중 지지력(%)", format="%.1f%%"),
-                                "거래량비(배)": st.column_config.NumberColumn("거래량비(배)", format="%.2f배"),
-                                "상한가 잔여룸(%)": st.column_config.NumberColumn("상한가 잔여룸(%)", format="+%.1f%%"),
-                            },
-                            hide_index=True,
-                            use_container_width=True,
-                        )
-
-                        # AI Quant Analyst Comparative Q&A right inside Screener tab
+                        # Direct side-by-side Q&A comparative report (matches Tab 2 Analyst Q&A layout)
                         multi_codes_sig = "_".join(m["code"] for m in ranked_multi)
-                        multi_ans_cache_key = f"sc_multi_upside_ans_{multi_codes_sig}_{int(top_m['close'])}"
+                        multi_ans_cache_key = f"sc_multi_upside_ans_{multi_codes_sig}_{int(top_m['close'])}_{len(ranked_multi)}"
                         if multi_ans_cache_key not in st.session_state:
                             try:
                                 st.session_state[multi_ans_cache_key] = generate_quant_expert_answer(
@@ -5532,7 +5512,7 @@ with tab1:
                             except Exception as _me:
                                 st.session_state[multi_ans_cache_key] = f"복수 종목 비교 분석 중 오류가 발생했습니다: {_me}"
 
-                        with st.expander(f"수석 애널리스트 복수 종목 비교 Q&A 상세 리포트 ({len(ranked_multi)}개 종목)", expanded=True):
+                        with st.container(border=True):
                             with st.chat_message("assistant"):
                                 st.markdown(
                                     f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(st.session_state[multi_ans_cache_key])}\n\n</div>",

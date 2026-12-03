@@ -161,7 +161,62 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         qa_ans = generate_quant_expert_answer(ranked[0]["raw_stock"], q, compare_stocks=[s2, s3, s1])
         self.assertIn("알파주도주 (111111)", qa_ans)
         self.assertIn("당일 예상 상승률 (현시각 이후)", qa_ans)
+        self.assertIn("종합 상승 가능성 우위 점수", qa_ans)
         self.assertIn("1위 판정", qa_ans)
+
+    def test_mirae_vs_axgate_high_pinning_leader_beats_upper_wick(self):
+        """High-pinning marubozu leader (95.6% support) must beat heavy upper-wick stock (58.2% support) in both upside & composite."""
+        mirae = {
+            "code": "100790",
+            "name": "미래에셋벤처투자",
+            "market": "KOSDAQ",
+            "sector": "금융/지주",
+            "close": 22825.0,
+            "prev_close": 19320.0,
+            "open": 19289.0,
+            "high": 22990.0,
+            "low": 19289.0,
+            "change_pct": 18.14,
+            "volume": 3540000,
+            "score": 97.0,
+            "label": "초강세(급등주도)",
+            "strategy_tag": "당일단타 (초급등 주도)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 1.21,
+            "rsi": 73.2,
+            "ma_status": "단기골든 (5>20)",
+            "breakdown": {"rsi_val": 73.2, "vol_ratio": 1.21, "ma_status": "단기골든 (5>20)", "bb_pct": 0.96},
+        }
+        axgate = {
+            "code": "356680",
+            "name": "엑스게이트",
+            "market": "KOSDAQ",
+            "sector": "소프트웨어/IT",
+            "close": 22350.0,
+            "prev_close": 19900.0,
+            "open": 21300.0,
+            "high": 23600.0,
+            "low": 20600.0,
+            "change_pct": 12.31,
+            "volume": 7280000,
+            "score": 89.5,
+            "label": "강세(당일단타)",
+            "strategy_tag": "당일단타 (당일 +5%)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 2.49,
+            "rsi": 74.9,
+            "ma_status": "단기골든 (5>20)",
+            "breakdown": {"rsi_val": 74.9, "vol_ratio": 2.49, "ma_status": "단기골든 (5>20)", "bb_pct": 0.95},
+        }
+        dt = datetime(2026, 12, 3, 10, 10)
+        r_comp = rank_stocks_for_intraday_upside([mirae, axgate], question="미래에셋벤처투자와 엑스게이트 비교해줘", current_dt=dt)
+        r_up = rank_stocks_for_intraday_upside([mirae, axgate], question="현시각 이후 예상 상승률이 가장 높은 종목은?", current_dt=dt)
+
+        self.assertEqual(r_comp[0]["code"], "100790")
+        self.assertEqual(r_up[0]["code"], "100790")
+        self.assertGreater(r_up[0]["expected_upside_pct"], r_up[1]["expected_upside_pct"])
 
     def test_app_screener_multi_select_and_sync_wiring(self):
         app_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py")
@@ -170,7 +225,7 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
 
         self.assertIn('"당일 예상 상승률 높은 순"', content)
         self.assertIn('"expected_upside_pct"', content)
-        self.assertIn("복수 선택 종목 — 당일 최대 예상 상승률 1위 분석", content)
+        self.assertIn("복수 선택 종목 — 현시각 이후 상승전망 자동 비교", content)
         self.assertIn("rank_stocks_for_intraday_upside(sel_stock_dicts", content)
         self.assertIn('sc_df = st.session_state.get("screener_results")', content)
 

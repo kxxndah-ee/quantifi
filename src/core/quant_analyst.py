@@ -334,18 +334,22 @@ def calculate_intraday_dynamic_upside(
         else:
             time_label = f"오전장({now_h:02d}:{now_m:02d})"
 
-    # 4. Intraday price action & resistance distance
+    # 4. Intraday price action & breakout quality
+    # Strong high-pinning breakout (high candle support, minimal upper wick) has higher continuation probability;
+    # heavy upper shadow (dumping off intraday high) indicates overhead supply and dampens remaining upside.
     day_range = max(1.0, high_p - low_p)
     candle_support_pct = ((close - low_p) / day_range * 100.0) if day_range > 0 else 50.0
     body_top = max(open_p, close)
     upper_shadow_pct = ((high_p - body_top) / open_p * 100.0) if open_p > 0 else 0.0
 
-    if candle_support_pct >= 75.0 and upper_shadow_pct < 1.2:
-        pa_mult = 1.15
-    elif upper_shadow_pct >= 2.5 or candle_support_pct < 40.0:
-        pa_mult = 0.75
+    if candle_support_pct >= 80.0 and upper_shadow_pct < 1.2:
+        pa_mult = 1.18
+    elif candle_support_pct >= 70.0 and upper_shadow_pct < 2.0:
+        pa_mult = 1.05
+    elif upper_shadow_pct >= 2.5 or candle_support_pct < 60.0:
+        pa_mult = 0.72
     else:
-        pa_mult = 0.95
+        pa_mult = 0.90
 
     # Mega-cap dampener
     if any(k in name for k in ["삼성전자", "SK하이닉스", "LG에너지", "현대차", "기아", "POSCO", "NAVER", "카카오"]):
@@ -353,9 +357,8 @@ def calculate_intraday_dynamic_upside(
 
     pivot_p = (high_p + low_p + close) / 3.0 if (high_p > 0 and low_p > 0 and close > 0) else close
     resist_1 = max(high_p if high_p > close else close * 1.015, pivot_p * 1.01) if close > 0 else 0.0
-    dist_to_resist = max(0.5, ((resist_1 - close) / close * 100.0)) if close > 0 else 2.0
 
-    raw_room = (full_day_potential * time_factor * pa_mult * 0.65) + (min(dist_to_resist * 1.5, full_day_potential) * time_factor * 0.35)
+    raw_room = full_day_potential * time_factor * pa_mult * 0.85
     dynamic_room = round(max(0.4, min(max_circuit_room, raw_room)), 1)
     target_price = round_krx_tick(close * (1.0 + dynamic_room / 100.0)) if close > 0 else 0.0
 
@@ -1557,7 +1560,7 @@ def _built_in_multi_stock_comparative_reasoning(
     reasons = []
     if winner["expected_upside_pct"] >= runner["expected_upside_pct"]:
         reasons.append(
-            f"현시각 이후 동적 예상 상승률이 **{winner['name']} +{winner['expected_upside_pct']:.1f}%(목표 약 {winner['expected_target_price']:,.0f}원)** vs **{runner['name']} +{runner['expected_upside_pct']:.1f}%(목표 약 {runner['expected_target_price']:,.0f}원)**로, 상한가 잔여 룸(**+{winner['max_circuit_room']:.1f}%**)과 잔여시간 대비 추가 상승 탄력이 가장 높습니다"
+            f"현시각 이후 동적 예상 상승률이 **{winner['name']} +{winner['expected_upside_pct']:.1f}%** (목표 약 {winner['expected_target_price']:,.0f}원) vs **{runner['name']} +{runner['expected_upside_pct']:.1f}%** (목표 약 {runner['expected_target_price']:,.0f}원)로, 상한가 잔여 룸(**+{winner['max_circuit_room']:.1f}%**)과 잔여시간 대비 추가 상승 탄력이 가장 높습니다"
         )
     if winner["candle_support_pct"] >= runner["candle_support_pct"]:
         reasons.append(
@@ -1565,7 +1568,7 @@ def _built_in_multi_stock_comparative_reasoning(
         )
     if winner["score"] >= runner["score"]:
         reasons.append(
-            f"종합 퀀트 스코어에서 **{winner['name']} {winner['score']:.1f}점({winner['label']})** vs **{runner['name']} {runner['score']:.1f}점({runner['label']})**으로 추세·모멘텀 복합 점수가 앞섭니다"
+            f"종합 퀀트 스코어에서 **{winner['name']} {winner['score']:.1f}점** ({winner['label']}) vs **{runner['name']} {runner['score']:.1f}점** ({runner['label']})으로 추세·모멘텀 복합 점수가 앞섭니다"
         )
     if winner["vol_ratio"] >= runner["vol_ratio"]:
         reasons.append(
@@ -1614,20 +1617,21 @@ def _built_in_multi_stock_comparative_reasoning(
         )
     guides_text = "\n".join(per_stock_guides)
 
+    row_comp = " | ".join(f"**{m['composite_score']:.1f}점**" for m in ranked)
     if is_pct_metric:
         multi_direct = (
             f"**선택 종목 중 당일 현시각 이후 가장 많이 오를 것으로 예상되는 1위 종목은 [{winner['name']} ({winner['code']})]입니다.** "
-            f"예상 추가 상승률 **+{winner['expected_upside_pct']:.1f}%**(단기 타겟가 약 **{winner['expected_target_price']:,.0f}원**)로 "
+            f"예상 추가 상승률 **+{winner['expected_upside_pct']:.1f}%** (단기 타겟가 약 **{winner['expected_target_price']:,.0f}원**)로 "
             f"2위 {runner['name']}(+{runner['expected_upside_pct']:.1f}%) 대비 **{gap_str}** 우위에 있으며, "
             f"익일 스코어 **{winner['score']:.1f}점** · 장중 고가 지지력 **{winner['candle_support_pct']:.1f}%**를 기록 중입니다."
         )
-        upside_row_md = ""
+        upside_row_md = f"| **종합 상승 가능성 우위 점수** | {row_comp} |\n"
     else:
         multi_direct = (
             f"**비교 종목 중 최우선 공략 1위는 [{winner['name']} ({winner['code']})]입니다.** "
             f"{metric_label}에서 {winner['name']} {_fmt_metric(winner['target_metric_val'])}으로 "
             f"{runner['name']}({_fmt_metric(runner['target_metric_val'])}) 대비 {gap_str} 우위에 있으며, "
-            f"현시각 이후 예상 상승률은 **+{winner['expected_upside_pct']:.1f}%**(타겟 약 {winner['expected_target_price']:,.0f}원), "
+            f"현시각 이후 예상 상승률은 **+{winner['expected_upside_pct']:.1f}%** (타겟 약 {winner['expected_target_price']:,.0f}원), "
             f"전략 목표가 {winner['tp_price']:,.0f}원 (+{winner['tp_pct']:.1f}%)을 1차 타겟으로 권장합니다."
         )
         upside_row_md = f"| **현시각 이후 예상 상승률 (타겟가)** | {row_upside} |\n"
@@ -1740,9 +1744,16 @@ def build_stock_quant_snapshot(code: str) -> Dict[str, Any]:
         "bb_pct": 0.5,
     }
     indicators: Dict[str, Any] = {}
+    strategy_tag_resolved = None
     try:
         from src.collectors.market_data import fetch_ohlcv
         from src.core.scoring import evaluate_stock_latest
+        from src.core.high_winrate_strategies import (
+            evaluate_intraday_daytrade_candidate,
+            evaluate_5pct_surge_candidate,
+            evaluate_closing_bet_candidate,
+            evaluate_sniper_candidate,
+        )
         df = fetch_ohlcv(clean_code)
         if df is not None and not df.empty and len(df) >= 20:
             s_info = evaluate_stock_latest(df)
@@ -1753,6 +1764,19 @@ def build_stock_quant_snapshot(code: str) -> Dict[str, Any]:
                 sl_pct = _safe_to_float(s_info.get("sl_pct"), 2.0)
                 bk = s_info.get("breakdown") or bk
                 indicators = s_info.get("indicators") or {}
+
+            # Align score/label with high-winrate breakout strategies when qualified
+            dt_res = evaluate_intraday_daytrade_candidate(df, None, min_today_val_krw=10_000_000_000)
+            s5_res = evaluate_5pct_surge_candidate(df, None, min_today_val_krw=10_000_000_000, min_day_return=8.0)
+            cb_res = evaluate_closing_bet_candidate(df, None, min_today_val_krw=10_000_000_000)
+            snp_res = evaluate_sniper_candidate(df, None, min_daily_val_krw=5_000_000_000)
+            strat_hit = dt_res or s5_res or cb_res or snp_res
+            if strat_hit and _safe_to_float(strat_hit.get("score"), 0.0) > score:
+                score = _safe_to_float(strat_hit.get("score"), score)
+                label = str(strat_hit.get("label") or label)
+                tp_pct = _safe_to_float(strat_hit.get("tp_pct"), tp_pct)
+                sl_pct = _safe_to_float(strat_hit.get("sl_pct"), sl_pct)
+                strategy_tag_resolved = str(strat_hit.get("name_tag") or "")
     except Exception:
         pass
 
@@ -1775,7 +1799,7 @@ def build_stock_quant_snapshot(code: str) -> Dict[str, Any]:
         "volume": volume,
         "score": score,
         "label": label,
-        "strategy_tag": "고확신 퀀트 모멘텀" if score >= 70.0 else "일반 기술적 진단",
+        "strategy_tag": strategy_tag_resolved or ("고확신 퀀트 모멘텀" if score >= 70.0 else "일반 기술적 진단"),
         "tp_pct": tp_pct,
         "sl_pct": sl_pct,
         "vol_ratio": vol_ratio,
