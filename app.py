@@ -1357,23 +1357,71 @@ st.markdown("""
             background-color: #F8FAFC !important;
         }
 
-        /* PC 전용: 1번 스크리너 탭 상단 전폭 시황 + 하단 2:1 세로 분할 (좌 2/3 스크리닝, 우 1/3 Q&A) */
-        .st-key-pc_market_overview_banner {
+        /* PC 전용: 1번 스크리너 탭 상단 1:1 국장|미장 + 하단 2:1 스크리닝|Q&A 분할 */
+        .st-key-pc_market_overview_banner,
+        .st-key-pc_market_kr_pane,
+        .st-key-pc_market_us_pane {
             width: 100% !important;
             max-width: 100% !important;
             min-width: 0 !important;
             box-sizing: border-box !important;
+        }
+        .st-key-pc_market_overview_banner {
             border-bottom: 1px solid #CBD5E1 !important;
             padding-bottom: 10px !important;
             margin-bottom: 10px !important;
         }
-        .st-key-pc_market_overview_banner .domestic-metrics-grid {
-            grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
-            gap: 8px !important;
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_market_kr_pane):has(.st-key-pc_market_us_pane) {
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: stretch !important;
+            gap: 16px !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
         }
-        .st-key-pc_market_overview_banner .macro-metrics-grid {
-            grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
-            gap: 8px !important;
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_market_kr_pane):has(.st-key-pc_market_us_pane) > div[data-testid="stColumn"]:has(.st-key-pc_market_kr_pane),
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_market_kr_pane):has(.st-key-pc_market_us_pane) > div[data-testid="column"]:has(.st-key-pc_market_kr_pane) {
+            flex: 1 1 0% !important;
+            align-self: stretch !important;
+            min-width: 0 !important;
+            max-width: calc(50% - 8px) !important;
+            width: calc(50% - 8px) !important;
+            box-sizing: border-box !important;
+            padding-right: 2px !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_market_kr_pane):has(.st-key-pc_market_us_pane) > div[data-testid="stColumn"]:has(.st-key-pc_market_us_pane),
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_market_kr_pane):has(.st-key-pc_market_us_pane) > div[data-testid="column"]:has(.st-key-pc_market_us_pane) {
+            flex: 1 1 0% !important;
+            align-self: stretch !important;
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: flex-start !important;
+            min-width: 0 !important;
+            max-width: calc(50% - 8px) !important;
+            width: calc(50% - 8px) !important;
+            box-sizing: border-box !important;
+            border-left: 1px solid #CBD5E1 !important;
+            padding-left: 14px !important;
+        }
+        .st-key-pc_market_overview_banner div[data-testid="stExpander"] details summary p {
+            white-space: normal !important;
+            word-break: keep-all !important;
+            line-height: 1.4 !important;
+            font-size: 0.79rem !important;
+        }
+        .st-key-pc_market_kr_pane .domestic-metrics-grid {
+            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+            gap: 6px !important;
+        }
+        .st-key-pc_market_us_pane .macro-metrics-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+            gap: 6px !important;
+        }
+        .st-key-pc_market_kr_pane .domestic-metrics-grid > div,
+        .st-key-pc_market_us_pane .macro-metrics-grid > div {
+            min-width: 0 !important;
+            overflow: hidden !important;
         }
         .st-key-pc_screener_qa_split,
         .st-key-pc_split_screener_pane,
@@ -1561,13 +1609,13 @@ st.markdown("""
         }
     }
 
-    /* PC 중형 창(769px~1100px): 상단 시황 카드 그리드 줄바꿈 겹침 방지 */
+    /* PC 중형 창(769px~1100px): 상단 국장|미장 카드 그리드 줄바꿈 겹침 방지 */
     @media (min-width: 769px) and (max-width: 1100px) {
-        .st-key-pc_market_overview_banner .domestic-metrics-grid {
-            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-        }
-        .st-key-pc_market_overview_banner .macro-metrics-grid {
+        .st-key-pc_market_kr_pane .domestic-metrics-grid {
             grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        }
+        .st-key-pc_market_us_pane .macro-metrics-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
         }
     }
 
@@ -2309,6 +2357,51 @@ def resolve_main_tab_nav(raw_nav: Any, tab_names: Optional[List[str]] = None) ->
     if "2" in cur:
         return get_tab_name("qa", names) if is_mobile_tabs else get_tab_name("watchlist", names)
     return get_tab_name("screener", names)
+
+
+def extract_selected_rows_from_grid(
+    grid_sel: Any,
+    df_len: int,
+    allowed_cell_cols: tuple = ("name", "종목명"),
+) -> tuple:
+    """
+    Extracts selected row indices from a Streamlit st.dataframe selection state,
+    combining checkbox row selections (`rows`) and clicked stock-name cell selections (`cells`).
+    Returns `(merged_rows, clicked_name_row)` where `clicked_name_row` is the integer row index
+    if a stock-name cell was clicked (else None).
+    """
+    raw_rows = []
+    raw_cells = []
+    if grid_sel is not None:
+        if hasattr(grid_sel, "rows"):
+            raw_rows = list(grid_sel.rows or [])
+        elif isinstance(grid_sel, dict):
+            raw_rows = list(grid_sel.get("rows", []) or [])
+
+        if hasattr(grid_sel, "cells"):
+            raw_cells = list(grid_sel.cells or [])
+        elif isinstance(grid_sel, dict):
+            raw_cells = list(grid_sel.get("cells", []) or [])
+
+    valid_rows = []
+    for r in raw_rows:
+        if isinstance(r, int) and 0 <= r < df_len and r not in valid_rows:
+            valid_rows.append(r)
+
+    clicked_name_row = None
+    allowed_lower = {str(c).strip().lower() for c in allowed_cell_cols}
+    for cell in raw_cells:
+        if isinstance(cell, (list, tuple)) and len(cell) >= 2:
+            r_idx, col_key = cell[0], cell[1]
+            if isinstance(r_idx, int) and 0 <= r_idx < df_len:
+                if str(col_key).strip().lower() in allowed_lower:
+                    clicked_name_row = r_idx
+
+    merged_rows = list(valid_rows)
+    if clicked_name_row is not None and clicked_name_row not in merged_rows:
+        merged_rows.append(clicked_name_row)
+
+    return merged_rows, clicked_name_row
 
 
 def check_app_access() -> bool:
@@ -4823,11 +4916,14 @@ else:
 
 
 # =========================================================
-# TAB 1: 시장 전체 익일 상승 후보 & 고확신 스크리너 (PC: 상단 전폭 시황 + 하단 2:1 스크리닝/Q&A 분할)
+# TAB 1: 시장 전체 익일 상승 후보 & 고확신 스크리너 (PC: 상단 1:1 국장|미장 + 하단 2:1 스크리닝|Q&A)
 # =========================================================
 if not is_mobile_client:
-    with tab1.container(key="pc_market_overview_banner"):
+    _pc_mkt_outer = tab1.container(key="pc_market_overview_banner")
+    _pc_col_kr, _pc_col_us = _pc_mkt_outer.columns([1, 1], gap="medium")
+    with _pc_col_kr.container(key="pc_market_kr_pane"):
         render_domestic_market_ticker_bar()
+    with _pc_col_us.container(key="pc_market_us_pane"):
         render_us_market_macro_bar()
     _pc_split_outer = tab1.container(key="pc_screener_qa_split")
     _pc_col_sc, _pc_col_qa = _pc_split_outer.columns([2, 1], gap="medium")
@@ -5892,21 +5988,19 @@ with _tab1_screener_ctx:
                 },
                 hide_index=True,
                 use_container_width=True,
-                selection_mode="multi-row",
+                selection_mode=["multi-row", "single-cell"],
                 on_select="rerun",
                 height=sc_table_height,
                 key="screener_result_grid"
             )
 
-            # Row Selection Inspector Panel
+            # Row Selection Inspector Panel (체크박스 선택 + 종목명 셀 클릭 동시 지원)
             grid_sel = getattr(grid_sc, "selection", None)
-            sel_sc_rows = []
-            if grid_sel:
-                if hasattr(grid_sel, "rows"):
-                    sel_sc_rows = grid_sel.rows
-                elif isinstance(grid_sel, dict):
-                    sel_sc_rows = grid_sel.get("rows", [])
-            sel_sc_rows = [r for r in sel_sc_rows if isinstance(r, int) and 0 <= r < len(df_sc_disp)]
+            sel_sc_rows, clicked_sc_name_row = extract_selected_rows_from_grid(
+                grid_sel,
+                len(df_sc_disp),
+                allowed_cell_cols=("name", "종목명"),
+            )
 
             if sel_sc_rows and len(sel_sc_rows) > 0:
                 if len(sel_sc_rows) > 1:
@@ -5966,7 +6060,12 @@ with _tab1_screener_ctx:
 
                 st.session_state["qa_selected_stock_code"] = sel_sc["code"]
                 if not is_mobile_client:
-                    _sel_sc_code_norm = str(sel_sc["code"]).strip().zfill(6)
+                    _qa_sync_row = (
+                        df_sc_disp.iloc[clicked_sc_name_row]
+                        if (clicked_sc_name_row is not None and 0 <= clicked_sc_name_row < len(df_sc_disp))
+                        else sel_sc
+                    )
+                    _sel_sc_code_norm = str(_qa_sync_row["code"]).strip().zfill(6)
                     if st.session_state.get("_pc_last_synced_sc_code") != _sel_sc_code_norm:
                         st.session_state["_pc_last_synced_sc_code"] = _sel_sc_code_norm
                         st.session_state["qa_console_target_code"] = _sel_sc_code_norm
@@ -6535,14 +6634,19 @@ with tab3:
                 },
                 hide_index=True,
                 use_container_width=True,
-                selection_mode="multi-row",
+                selection_mode=["multi-row", "single-cell"],
                 on_select="rerun",
                 height=wl_table_height,
                 key="watchlist_grid"
             )
 
-            # Row Selection Detail Inspector Panel
-            selected_indices = grid_event.selection.rows if hasattr(grid_event, "selection") else []
+            # Row Selection Detail Inspector Panel (체크박스 선택 + 종목명 셀 클릭 동시 지원)
+            wl_grid_sel = getattr(grid_event, "selection", None)
+            selected_indices, _clicked_wl_name_row = extract_selected_rows_from_grid(
+                wl_grid_sel,
+                len(df_filtered),
+                allowed_cell_cols=("name", "종목명"),
+            )
             if selected_indices and len(selected_indices) > 0:
                 if len(selected_indices) > 1:
                     sel_rows_df = df_filtered.iloc[selected_indices]

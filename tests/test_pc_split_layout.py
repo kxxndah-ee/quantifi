@@ -94,8 +94,11 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         with open(app_path, "r", encoding="utf-8") as f:
             content = f.read()
 
-        # Verify top full-width market overview + bottom 2:1 split containers & ratio exist
+        # Verify top 1:1 KR|US market overview + bottom 2:1 split containers & ratios exist
         self.assertIn('tab1.container(key="pc_market_overview_banner")', content)
+        self.assertIn('_pc_mkt_outer.columns([1, 1], gap="medium")', content)
+        self.assertIn('_pc_col_kr.container(key="pc_market_kr_pane")', content)
+        self.assertIn('_pc_col_us.container(key="pc_market_us_pane")', content)
         self.assertIn('tab1.container(key="pc_screener_qa_split")', content)
         self.assertLess(
             content.index('tab1.container(key="pc_market_overview_banner")'),
@@ -104,6 +107,7 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertIn('_pc_split_outer.columns([2, 1], gap="medium")', content)
         self.assertIn('_pc_col_sc.container(key="pc_split_screener_pane")', content)
         self.assertIn('_pc_col_qa.container(key="pc_split_qa_pane")', content)
+        self.assertIn('selection_mode=["multi-row", "single-cell"]', content)
         self.assertIn("render_analyst_factsheet_and_qa_tab(compact_split=True)", content)
         self.assertIn("render_analyst_factsheet_and_qa_tab(compact_split=False)", content)
 
@@ -121,10 +125,42 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertGreater(pc_split_idx, pc_media_idx)
         self.assertLess(pc_split_idx, mobile_idx)
 
+        pc_top_css = css_text[pc_banner_idx:pc_split_idx]
+        self.assertIn(".st-key-pc_market_kr_pane", pc_top_css)
+        self.assertIn(".st-key-pc_market_us_pane", pc_top_css)
+        self.assertIn("repeat(4, minmax(0, 1fr))", pc_top_css)
+        self.assertIn("repeat(3, minmax(0, 1fr))", pc_top_css)
+
         pc_split_css = css_text[pc_split_idx:mobile_idx]
         self.assertIn("align-items: stretch !important;", pc_split_css)
         self.assertIn("align-self: stretch !important;", pc_split_css)
         self.assertIn("min-height: calc(100vh - 280px) !important;", pc_split_css)
+
+    def test_extract_selected_rows_from_grid_supports_stock_name_click(self):
+        # 1. Clicking stock name cell alone works like checking the row checkbox
+        rows, clicked = app.extract_selected_rows_from_grid({"rows": [], "cells": [(2, "name")]}, 10)
+        self.assertEqual(rows, [2])
+        self.assertEqual(clicked, 2)
+
+        # 2. Clicking display label '종목명' also works
+        rows_kr, clicked_kr = app.extract_selected_rows_from_grid({"rows": [], "cells": [[4, "종목명"]]}, 10)
+        self.assertEqual(rows_kr, [4])
+        self.assertEqual(clicked_kr, 4)
+
+        # 3. Clicking non-name cell (e.g., close price) does NOT trigger spurious selection
+        rows_other, clicked_other = app.extract_selected_rows_from_grid({"rows": [], "cells": [(1, "close")]}, 10)
+        self.assertEqual(rows_other, [])
+        self.assertIsNone(clicked_other)
+
+        # 4. Checkbox rows + clicked stock name merge without duplicates
+        rows_mix, clicked_mix = app.extract_selected_rows_from_grid({"rows": [0, 3], "cells": [(5, "name")]}, 10)
+        self.assertEqual(rows_mix, [0, 3, 5])
+        self.assertEqual(clicked_mix, 5)
+
+        # 5. Checkbox rows + clicking same stock name doesn't duplicate
+        rows_dup, clicked_dup = app.extract_selected_rows_from_grid({"rows": [1], "cells": [(1, "name")]}, 10)
+        self.assertEqual(rows_dup, [1])
+        self.assertEqual(clicked_dup, 1)
 
     def test_qa_initial_screen_empty_until_user_action(self):
         app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
