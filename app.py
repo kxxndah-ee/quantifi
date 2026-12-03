@@ -1369,7 +1369,8 @@ st.markdown("""
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) {
             display: flex !important;
             flex-direction: row !important;
-            align-items: flex-start !important;
+            align-items: stretch !important;
+            min-height: calc(100vh - 150px) !important;
             gap: 16px !important;
             width: 100% !important;
             max-width: 100% !important;
@@ -1378,6 +1379,7 @@ st.markdown("""
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_screener_pane),
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="column"]:has(.st-key-pc_split_screener_pane) {
             flex: 2 1 0% !important;
+            align-self: stretch !important;
             min-width: 0 !important;
             max-width: calc(66.6667% - 8px) !important;
             width: calc(66.6667% - 8px) !important;
@@ -1387,6 +1389,10 @@ st.markdown("""
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_qa_pane),
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="column"]:has(.st-key-pc_split_qa_pane) {
             flex: 1 1 0% !important;
+            align-self: stretch !important;
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: flex-start !important;
             min-width: 0 !important;
             max-width: calc(33.3333% - 8px) !important;
             width: calc(33.3333% - 8px) !important;

@@ -114,6 +114,11 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertGreater(pc_split_idx, pc_media_idx)
         self.assertLess(pc_split_idx, mobile_idx)
 
+        pc_split_css = css_text[pc_split_idx:mobile_idx]
+        self.assertIn("align-items: stretch !important;", pc_split_css)
+        self.assertIn("align-self: stretch !important;", pc_split_css)
+        self.assertIn("min-height: calc(100vh - 150px) !important;", pc_split_css)
+
     def test_qa_initial_screen_empty_until_user_action(self):
         app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
         with open(app_path, "r", encoding="utf-8") as f:
