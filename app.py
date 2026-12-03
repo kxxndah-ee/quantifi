@@ -3857,7 +3857,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
     if "qa_console_target_code" not in st.session_state:
         st.session_state["qa_console_target_code"] = def_top_code
     if "qa_has_active_result" not in st.session_state:
-        st.session_state["qa_has_active_result"] = True
+        st.session_state["qa_has_active_result"] = False
     st.session_state.pop("qa_direct_search_kw", None)
 
     curr_target_code = str(st.session_state["qa_console_target_code"]).strip().zfill(6)
@@ -3911,6 +3911,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                     st.session_state["qa_market_prompt"] = "오늘 국내 및 글로벌 증시 흐름과 주요 거시경제 특징을 종합 분석해줘."
                     st.session_state["qa_market_label"] = "국내·글로벌 증시 & 매크로 종합 분석"
                     st.session_state["qa_market_category"] = "general"
+                    st.session_state["qa_has_active_result"] = True
                     st.session_state.pop("qa_active_ans_market", None)
                     st.rerun()
 
@@ -3931,7 +3932,8 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
             st.session_state[qa_active_q_key] = "buy"
             st.session_state.pop(qa_active_ans_key, None)
             st.session_state["qa_compared_codes"] = []
-            st.session_state["qa_has_active_result"] = True
+            st.session_state["qa_view_mode"] = "stock"
+            st.session_state["qa_has_active_result"] = False
             st.session_state["qa_hist_market"] = []
             st.session_state.pop("qa_active_ans_market", None)
             st.rerun()

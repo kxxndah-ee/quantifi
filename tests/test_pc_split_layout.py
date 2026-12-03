@@ -114,6 +114,26 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertGreater(pc_split_idx, pc_media_idx)
         self.assertLess(pc_split_idx, mobile_idx)
 
+    def test_qa_initial_screen_empty_until_user_action(self):
+        app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        fn_start = content.index("def render_analyst_factsheet_and_qa_tab(")
+        fn_end = content.index("is_mobile_client = detect_is_mobile_client()")
+        qa_fn = content[fn_start:fn_end]
+
+        self.assertIn(
+            'if "qa_has_active_result" not in st.session_state:\n        st.session_state["qa_has_active_result"] = False',
+            qa_fn,
+        )
+        # Reset also clears back to empty initial state
+        reset_block = qa_fn[qa_fn.index("if reset_btn:"):qa_fn.index("with st.form(")]
+        self.assertIn('st.session_state["qa_has_active_result"] = False', reset_block)
+        # Clicking market/macro mode activates result display
+        market_block = qa_fn[qa_fn.index('key="btn_switch_market_mode"'):qa_fn.index("if sync_btn:")]
+        self.assertIn('st.session_state["qa_has_active_result"] = True', market_block)
+
 
 if __name__ == "__main__":
     unittest.main()
