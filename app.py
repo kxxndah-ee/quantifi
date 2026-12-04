@@ -1439,6 +1439,8 @@ st.markdown("""
             gap: 16px !important;
             width: 100% !important;
             max-width: 100% !important;
+            border-bottom: 1px solid #CBD5E1 !important;
+            margin-bottom: 8px !important;
             box-sizing: border-box !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_screener_pane),
@@ -1450,6 +1452,7 @@ st.markdown("""
             width: calc(66.6667% - 8px) !important;
             box-sizing: border-box !important;
             padding-right: 2px !important;
+            padding-bottom: 14px !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_qa_pane),
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="column"]:has(.st-key-pc_split_qa_pane) {
@@ -1464,6 +1467,7 @@ st.markdown("""
             box-sizing: border-box !important;
             border-left: 1px solid #CBD5E1 !important;
             padding-left: 14px !important;
+            padding-bottom: 14px !important;
         }
 
         /* 좌측 2/3 스크리너 패널: 겹침/깨짐 방지 반응형 보정 */

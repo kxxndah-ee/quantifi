@@ -135,6 +135,7 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertIn("align-items: stretch !important;", pc_split_css)
         self.assertIn("align-self: stretch !important;", pc_split_css)
         self.assertIn("min-height: calc(100vh - 280px) !important;", pc_split_css)
+        self.assertIn("border-bottom: 1px solid #CBD5E1 !important;", pc_split_css)
 
     def test_extract_selected_rows_from_grid_supports_stock_name_click(self):
         # 1. Clicking stock name cell alone works like checking the row checkbox
