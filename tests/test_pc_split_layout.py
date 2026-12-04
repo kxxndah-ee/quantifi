@@ -196,7 +196,10 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         us_fn = content[us_start:nav_start]
 
         self.assertIn("[당일 국내 정규장 대응 가이드]", dom_fn)
+        self.assertIn("[주요 섹터 및 수급 영향]", dom_fn)
+        self.assertLess(dom_fn.index("[당일 국내 정규장 대응 가이드]"), dom_fn.index("[주요 섹터 및 수급 영향]"))
         self.assertNotIn("[당일 국내 정규장 대응 가이드]", us_fn)
+        self.assertNotIn("[주요 섹터 및 수급 영향]", us_fn)
 
     def test_login_gate_header_card_removed(self):
         app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")

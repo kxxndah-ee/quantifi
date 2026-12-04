@@ -4702,10 +4702,20 @@ def render_domestic_market_ticker_bar():
             _us_for_guide = fetch_us_market_summary()
             _dom_action_guide = _us_for_guide.get("action_guide", "")
             _dom_guide_color = _us_for_guide.get("color", "#475569")
+            _dom_sector_notes = _us_for_guide.get("sector_notes", {})
             if _dom_action_guide:
                 st.markdown(
                     f'<div style="font-size:0.78rem; line-height:1.5; color:#1E293B; background:#F1F5F9; border-left:4px solid {_dom_guide_color}; padding:8px 12px; border-radius:4px; margin-top:6px; margin-bottom:2px;">'
                     f'<strong>[당일 국내 정규장 대응 가이드]</strong> {_dom_action_guide}'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
+            if _dom_sector_notes:
+                _dom_notes_html = [f"• <strong>{sec_k}</strong>: {sec_txt}" for sec_k, sec_txt in _dom_sector_notes.items()]
+                _dom_notes_str = "<br>".join(_dom_notes_html)
+                st.markdown(
+                    f'<div style="font-size:0.75rem; line-height:1.45; color:#475569; background:#FAFAFA; border:1px solid #E5E7EB; padding:6px 10px; border-radius:4px; margin-top:6px;">'
+                    f'<strong style="color:#374151;">[주요 섹터 및 수급 영향]</strong><br>{_dom_notes_str}'
                     f'</div>',
                     unsafe_allow_html=True
                 )
@@ -4790,23 +4800,11 @@ def render_us_market_macro_bar():
             macro_cards_html.append(card_html)
 
         grid_html = (
-            f'<div class="macro-metrics-grid" style="display:grid; grid-template-columns:repeat(6, 1fr); gap:8px; width:100%; margin:6px 0 10px 0; box-sizing:border-box;">'
+            f'<div class="macro-metrics-grid" style="display:grid; grid-template-columns:repeat(6, 1fr); gap:8px; width:100%; margin:6px 0 6px 0; box-sizing:border-box;">'
             + "".join(macro_cards_html) +
             f'</div>'
         )
         st.markdown(grid_html, unsafe_allow_html=True)
-
-        if sector_notes:
-            notes_html = []
-            for sec_k, sec_txt in sector_notes.items():
-                notes_html.append(f"• <strong>{sec_k}</strong>: {sec_txt}")
-            notes_str = "<br>".join(notes_html)
-            st.markdown(
-                f'<div style="font-size:0.75rem; line-height:1.45; color:#475569; background:#FAFAFA; border:1px solid #E5E7EB; padding:6px 10px; border-radius:4px; margin-top:6px;">'
-                f'<strong style="color:#374151;">[주요 섹터 및 수급 영향]</strong><br>{notes_str}'
-                f'</div>',
-                unsafe_allow_html=True
-            )
 
 
 # =========================================================
