@@ -1496,6 +1496,13 @@ st.markdown("""
             min-width: 145px !important;
             padding: 6px 8px !important;
         }
+        .st-key-pc_split_screener_pane .st-key-sc_filter_toolbar {
+            margin-top: 8px !important;
+            margin-bottom: 6px !important;
+        }
+        .st-key-pc_split_screener_pane .st-key-sc_filter_toolbar > div[data-testid="stVerticalBlock"] {
+            gap: 10px !important;
+        }
         .st-key-pc_split_screener_pane .st-key-sc_view_radio div[role="radiogroup"] {
             flex-wrap: nowrap !important;
             gap: 6px !important;
@@ -4787,14 +4794,20 @@ def render_us_market_macro_bar():
         macro_cards_html = []
         for label, k_name in macro_items:
             item = metrics.get(k_name, {})
-            val = item.get("close", 0.0)
-            chg_pct = item.get("change_pct", 0.0)
+            val = _safe_float_val(item.get("close"), 0.0)
+            chg_pct = _safe_float_val(item.get("change_pct"), 0.0)
+            if not np.isfinite(val):
+                val = 0.0
+            if not np.isfinite(chg_pct):
+                chg_pct = 0.0
             color = "#DC2626" if chg_pct > 0 else ("#2563EB" if chg_pct < 0 else "#475569")
+            val_disp = f"{val:,.2f}" if val > 0 else "-"
+            chg_disp = f"{chg_pct:+.2f}%" if val > 0 else "-"
             card_html = (
                 f'<div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:8px 4px 8px 4px; text-align:center; box-sizing:border-box;">'
                 f'<div style="font-size:0.70rem; color:#64748B; font-weight:600; margin-bottom:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="{label}">{label}</div>'
-                f'<div style="font-size:0.84rem; font-weight:700; color:#1E293B; line-height:1.25;">{val:,.2f}</div>'
-                f'<div style="font-size:0.72rem; font-weight:700; color:{color}; line-height:1.25; margin-top:3px;">{chg_pct:+.2f}%</div>'
+                f'<div style="font-size:0.84rem; font-weight:700; color:#1E293B; line-height:1.25;">{val_disp}</div>'
+                f'<div style="font-size:0.72rem; font-weight:700; color:{color}; line-height:1.25; margin-top:3px;">{chg_disp}</div>'
                 f'</div>'
             )
             macro_cards_html.append(card_html)
@@ -5782,7 +5795,7 @@ with _tab1_screener_ctx:
 
             if max_ratio >= 0.40:
                 st.markdown(
-                    f"<div style='font-size:0.75rem; line-height:1.4; color:#B45309; background:#FFFBEB; border:1px solid #FDE68A; padding:5px 10px; border-radius:5px; margin:4px 0 6px 0;'>"
+                    f"<div class='sc-theme-cluster-warn' style='font-size:0.76rem; line-height:1.45; color:#B45309; background:#FFFBEB; border:1px solid #FDE68A; padding:8px 12px; border-radius:6px; margin:8px 0 14px 0;'>"
                     f"<strong>[테마 몰림 경고]</strong> 상위 10개 후보 중 <strong>{max_sector}</strong> 업종이 {max_count}건({max_ratio*100:.0f}%)으로 고도로 편중되어 있습니다. "
                     f"동일 테마/업종 동반 급락 리스크에 주의하여 분산 투자를 준수하세요!"
                     f"</div>",

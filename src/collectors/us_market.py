@@ -6,9 +6,10 @@ Provides caching and deterministic quant market regime classification.
 
 import os
 import json
+import math
 import logging
 from datetime import datetime, timedelta
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
 try:
     import truststore
@@ -25,14 +26,14 @@ logger = logging.getLogger(__name__)
 
 US_CACHE_FILE = os.path.join(CACHE_DIR, "us_market_summary.json")
 
-# Target symbols in FinanceDataReader
+# Target symbols in FinanceDataReader (with fallback tickers for Yahoo/FDR gaps)
 US_SYMBOLS = {
-    "NASDAQ": {"sym": "IXIC", "name": "나스닥 종합", "category": "tech"},
-    "SP500": {"sym": "US500", "name": "S&P 500", "category": "broad"},
-    "SOXX": {"sym": "SOXX", "name": "필라델피아 반도체", "category": "semiconductor"},
-    "DOW": {"sym": "DJI", "name": "다우 존스", "category": "industrial"},
-    "USDKRW": {"sym": "USD/KRW", "name": "원/달러 환율", "category": "fx"},
-    "VIX": {"sym": "VIX", "name": "변동성지수(VIX)", "category": "volatility"},
+    "NASDAQ": {"sym": "IXIC", "fallback_syms": ["^IXIC"], "name": "나스닥 종합", "category": "tech"},
+    "SP500": {"sym": "US500", "fallback_syms": ["^GSPC"], "name": "S&P 500", "category": "broad"},
+    "SOXX": {"sym": "SOXX", "fallback_syms": ["^SOX", "SMH"], "name": "필라델피아 반도체", "category": "semiconductor"},
+    "DOW": {"sym": "DJI", "fallback_syms": ["^DJI"], "name": "다우 존스", "category": "industrial"},
+    "USDKRW": {"sym": "USD/KRW", "fallback_syms": ["KRW=X"], "name": "원/달러 환율", "category": "fx"},
+    "VIX": {"sym": "VIX", "fallback_syms": ["^VIX"], "name": "변동성지수(VIX)", "category": "volatility"},
 }
 
 
@@ -40,9 +41,88 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
     try:
         if val is None or val == "":
             return default
-        return float(val)
+        fval = float(val)
+        if math.isnan(fval) or math.isinf(fval):
+            return default
+        return fval
     except (ValueError, TypeError):
         return default
+
+
+def _is_valid_metric_entry(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    c = entry.get("close")
+    pct = entry.get("change_pct")
+    if c is None or pct is None:
+        return False
+    try:
+        fc = float(c)
+        fp = float(pct)
+        return math.isfinite(fc) and fc > 0.0 and math.isfinite(fp)
+    except (ValueError, TypeError):
+        return False
+
+
+def _extract_latest_two_closes(df: Any) -> Optional[tuple]:
+    """
+    Extracts the last two valid finite (> 0) Close prices and the latest trade date
+    from an OHLCV DataFrame, safely ignoring trailing NaN/partial rows.
+    """
+    if df is None or getattr(df, "empty", True):
+        return None
+    if "Close" not in df.columns:
+        return None
+    close_series = pd.to_numeric(df["Close"], errors="coerce")
+    valid = close_series.dropna()
+    valid = valid[valid > 0]
+    if len(valid) < 2:
+        return None
+    close = _safe_float(valid.iloc[-1], 0.0)
+    prev_close = _safe_float(valid.iloc[-2], 0.0)
+    if close <= 0.0 or prev_close <= 0.0:
+        return None
+    last_idx = valid.index[-1]
+    trade_date = last_idx.strftime("%Y-%m-%d") if hasattr(last_idx, "strftime") else str(last_idx)[:10]
+    return close, prev_close, trade_date
+
+
+def _fetch_symbol_latest_closes(primary_sym: str, fallback_syms: Optional[List[str]] = None) -> Optional[tuple]:
+    """
+    Tries FinanceDataReader on primary_sym, then fallback_syms, then yfinance if available.
+    Always filters out NaN Close rows so partial/premarket rows never produce NaN metrics.
+    """
+    candidates = [primary_sym] + list(fallback_syms or [])
+    for sym in candidates:
+        try:
+            df = fdr.DataReader(sym)
+            res = _extract_latest_two_closes(df)
+            if res is not None:
+                return res[0], res[1], res[2], sym
+        except Exception as e:
+            logger.warning(f"Error fetching US market symbol {sym}: {e}")
+
+    # Secondary fallback via yfinance (handles ^SOX / SOXX cleanly when FDR returns empty/NaN)
+    try:
+        import yfinance as yf
+        yf_map = {"IXIC": "^IXIC", "US500": "^GSPC", "DJI": "^DJI", "USD/KRW": "KRW=X", "VIX": "^VIX"}
+        yf_candidates = []
+        for sym in candidates:
+            mapped = yf_map.get(sym, sym)
+            if mapped not in yf_candidates:
+                yf_candidates.append(mapped)
+        for ysym in yf_candidates:
+            try:
+                hist = yf.Ticker(ysym).history(period="10d")
+                res = _extract_latest_two_closes(hist)
+                if res is not None:
+                    return res[0], res[1], res[2], ysym
+            except Exception as ye:
+                logger.warning(f"yfinance fallback failed for {ysym}: {ye}")
+    except Exception:
+        pass
+
+    return None
 
 
 def determine_global_market_regime(metrics: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
@@ -55,14 +135,14 @@ def determine_global_market_regime(metrics: Dict[str, Dict[str, Any]]) -> Dict[s
         - action_guide: practical trading guideline for Korean market open
         - sector_notes: sector-specific lead-lag impact notes
     """
-    nasdaq_pct = metrics.get("NASDAQ", {}).get("change_pct", 0.0)
-    sp500_pct = metrics.get("SP500", {}).get("change_pct", 0.0)
-    soxx_pct = metrics.get("SOXX", {}).get("change_pct", 0.0)
-    dow_pct = metrics.get("DOW", {}).get("change_pct", 0.0)
-    usdkrw_rate = metrics.get("USDKRW", {}).get("close", 1340.0)
-    usdkrw_pct = metrics.get("USDKRW", {}).get("change_pct", 0.0)
-    vix_val = metrics.get("VIX", {}).get("close", 16.0)
-    vix_pct = metrics.get("VIX", {}).get("change_pct", 0.0)
+    nasdaq_pct = _safe_float(metrics.get("NASDAQ", {}).get("change_pct"), 0.0)
+    sp500_pct = _safe_float(metrics.get("SP500", {}).get("change_pct"), 0.0)
+    soxx_pct = _safe_float(metrics.get("SOXX", {}).get("change_pct"), 0.0)
+    dow_pct = _safe_float(metrics.get("DOW", {}).get("change_pct"), 0.0)
+    usdkrw_rate = _safe_float(metrics.get("USDKRW", {}).get("close"), 1340.0)
+    usdkrw_pct = _safe_float(metrics.get("USDKRW", {}).get("change_pct"), 0.0)
+    vix_val = _safe_float(metrics.get("VIX", {}).get("close"), 16.0)
+    vix_pct = _safe_float(metrics.get("VIX", {}).get("change_pct"), 0.0)
 
     # 1. Extreme Risk: Plunge or high volatility panic
     if nasdaq_pct < -1.7 or sp500_pct < -1.5 or soxx_pct < -3.0 or vix_val >= 23.0 or vix_pct > 18.0:
@@ -141,76 +221,81 @@ def fetch_us_market_summary(force_refresh: bool = False) -> Dict[str, Any]:
     now_kst = get_now_kst()
     today_str = now_kst.strftime("%Y-%m-%d")
 
-    # 1. Check local cache
-    if not force_refresh and os.path.exists(US_CACHE_FILE):
+    # 1. Read existing cache (validate all metrics are finite & non-NaN)
+    prev_cached_metrics: Dict[str, Dict[str, Any]] = {}
+    cached_doc: Optional[Dict[str, Any]] = None
+    if os.path.exists(US_CACHE_FILE):
         try:
             with open(US_CACHE_FILE, "r", encoding="utf-8") as f:
-                cached = json.load(f)
-            cached_time = cached.get("updated_at", "")
+                raw_cached = json.load(f)
+            raw_metrics = raw_cached.get("metrics", {}) if isinstance(raw_cached, dict) else {}
+            if isinstance(raw_metrics, dict):
+                for mk, mv in raw_metrics.items():
+                    if _is_valid_metric_entry(mv):
+                        prev_cached_metrics[mk] = mv
+            all_valid = all(_is_valid_metric_entry(raw_metrics.get(k)) for k in US_SYMBOLS.keys())
+            if all_valid:
+                cached_doc = raw_cached
+        except Exception as e:
+            logger.warning(f"Failed to read US market cache: {e}")
+
+    if not force_refresh and cached_doc is not None:
+        try:
+            cached_time = cached_doc.get("updated_at", "")
             # Cache valid for 30 minutes, or if created today outside US market trading hours
             if cached_time:
                 c_dt = datetime.fromisoformat(cached_time)
                 age_minutes = (now_kst - c_dt).total_seconds() / 60.0
                 if age_minutes < 30.0:
-                    return cached
+                    return cached_doc
                 # If US market is closed (KST 06:00 to 22:30) and cache is from today, reuse it
                 if 6 <= now_kst.hour < 22 and c_dt.strftime("%Y-%m-%d") == today_str:
-                    return cached
+                    return cached_doc
         except Exception as e:
-            logger.warning(f"Failed to read US market cache: {e}")
+            logger.warning(f"Failed to validate US market cache timestamp: {e}")
 
-    # 2. Fetch live data for each symbol
+    # 2. Fetch live data for each symbol (ignoring NaN rows + trying fallbacks)
     metrics: Dict[str, Dict[str, Any]] = {}
     fetch_success = False
 
+    default_fallback_metrics = {
+        "NASDAQ": {"symbol": "IXIC", "name": "나스닥 종합", "category": "tech", "close": 18000.0, "prev_close": 18000.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
+        "SP500": {"symbol": "US500", "name": "S&P 500", "category": "broad", "close": 5800.0, "prev_close": 5800.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
+        "SOXX": {"symbol": "SOXX", "name": "필라델피아 반도체", "category": "semiconductor", "close": 220.0, "prev_close": 220.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
+        "DOW": {"symbol": "DJI", "name": "다우 존스", "category": "industrial", "close": 42000.0, "prev_close": 42000.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
+        "USDKRW": {"symbol": "USD/KRW", "name": "원/달러 환율", "category": "fx", "close": 1340.0, "prev_close": 1340.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
+        "VIX": {"symbol": "VIX", "name": "변동성지수(VIX)", "category": "volatility", "close": 16.0, "prev_close": 16.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
+    }
+
     for key, info in US_SYMBOLS.items():
         sym = info["sym"]
+        fallback_syms = info.get("fallback_syms", [])
         name = info["name"]
         cat = info["category"]
-        try:
-            df = fdr.DataReader(sym)
-            if df is not None and not df.empty and len(df) >= 2:
-                last_row = df.iloc[-1]
-                prev_row = df.iloc[-2]
-                close = _safe_float(last_row.get("Close"))
-                prev_close = _safe_float(prev_row.get("Close"))
-                change = close - prev_close
-                change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
-                trade_date = df.index[-1].strftime("%Y-%m-%d")
+        fetched = _fetch_symbol_latest_closes(sym, fallback_syms=fallback_syms)
+        if fetched is not None:
+            close, prev_close, trade_date, used_sym = fetched
+            change = close - prev_close
+            change_pct = (change / prev_close * 100.0) if prev_close > 0 else 0.0
+            metrics[key] = {
+                "symbol": used_sym,
+                "name": name,
+                "category": cat,
+                "close": round(_safe_float(close), 2),
+                "prev_close": round(_safe_float(prev_close), 2),
+                "change": round(_safe_float(change), 2),
+                "change_pct": round(_safe_float(change_pct), 2),
+                "trade_date": trade_date
+            }
+            fetch_success = True
+        elif key in prev_cached_metrics:
+            metrics[key] = prev_cached_metrics[key]
+        else:
+            metrics[key] = default_fallback_metrics[key]
 
-                metrics[key] = {
-                    "symbol": sym,
-                    "name": name,
-                    "category": cat,
-                    "close": round(close, 2),
-                    "prev_close": round(prev_close, 2),
-                    "change": round(change, 2),
-                    "change_pct": round(change_pct, 2),
-                    "trade_date": trade_date
-                }
-                fetch_success = True
-        except Exception as e:
-            logger.warning(f"Error fetching US market symbol {sym}: {e}")
-
-    # 3. Handle fallback if fetch failed or incomplete
-    if not fetch_success or "NASDAQ" not in metrics:
-        # Check if old cache exists as fallback
-        if os.path.exists(US_CACHE_FILE):
-            try:
-                with open(US_CACHE_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-
-        # Safe default fallback
-        metrics = {
-            "NASDAQ": {"symbol": "IXIC", "name": "나스닥 종합", "category": "tech", "close": 18000.0, "prev_close": 18000.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
-            "SP500": {"symbol": "US500", "name": "S&P 500", "category": "broad", "close": 5800.0, "prev_close": 5800.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
-            "SOXX": {"symbol": "SOXX", "name": "필라델피아 반도체", "category": "semiconductor", "close": 520.0, "prev_close": 520.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
-            "DOW": {"symbol": "DJI", "name": "다우 존스", "category": "industrial", "close": 42000.0, "prev_close": 42000.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
-            "USDKRW": {"symbol": "USD/KRW", "name": "원/달러 환율", "category": "fx", "close": 1340.0, "prev_close": 1340.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
-            "VIX": {"symbol": "VIX", "name": "변동성지수(VIX)", "category": "volatility", "close": 16.0, "prev_close": 16.0, "change": 0.0, "change_pct": 0.0, "trade_date": today_str},
-        }
+    # 3. Handle fallback if entire live fetch failed
+    if not fetch_success and cached_doc is not None:
+        return cached_doc
 
     # 4. Determine quantitative regime
     regime_info = determine_global_market_regime(metrics)
@@ -234,11 +319,11 @@ def fetch_us_market_summary(force_refresh: bool = False) -> Dict[str, Any]:
         "date_str": now_kst.strftime("%Y-%m-%d %H:%M KST")
     }
 
-    # 5. Save to cache
+    # 5. Save to cache (strictly disallow NaN/Inf persistence)
     try:
         os.makedirs(os.path.dirname(US_CACHE_FILE), exist_ok=True)
         with open(US_CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(summary_result, f, ensure_ascii=False, indent=2)
+            json.dump(summary_result, f, ensure_ascii=False, indent=2, allow_nan=False)
     except Exception as e:
         logger.warning(f"Failed to write US market cache: {e}")
 

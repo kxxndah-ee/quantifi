@@ -189,6 +189,46 @@ class TestUSMarketQuant(unittest.TestCase):
         self.assertEqual(res["score_adjustment"], 3.0)
         self.assertIn("모멘텀", res["anomaly_tag"])
 
+    def test_soxx_trailing_nan_rows_and_cache_sanitization(self):
+        import math
+        import pandas as pd
+        from src.collectors.us_market import (
+            _safe_float,
+            _is_valid_metric_entry,
+            _extract_latest_two_closes,
+        )
+
+        # 1. _safe_float must never pass through NaN or Inf
+        self.assertEqual(_safe_float(float("nan"), 0.0), 0.0)
+        self.assertEqual(_safe_float(float("inf"), 0.0), 0.0)
+        self.assertEqual(_safe_float(float("-inf"), 0.0), 0.0)
+        self.assertEqual(_safe_float("147.30", 0.0), 147.30)
+
+        # 2. Trailing NaN row (e.g., partial Yahoo SOXX bar) must be dropped cleanly
+        idx = pd.to_datetime(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"])
+        df_soxx = pd.DataFrame({"Close": [140.0, 141.16, 147.30, float("nan")]}, index=idx)
+        res = _extract_latest_two_closes(df_soxx)
+        self.assertIsNotNone(res)
+        close, prev_close, trade_date = res
+        self.assertAlmostEqual(close, 147.30, places=2)
+        self.assertAlmostEqual(prev_close, 141.16, places=2)
+        self.assertEqual(trade_date, "2026-12-03")
+
+        # 3. Corrupted NaN metric entry is rejected by cache validator
+        self.assertFalse(_is_valid_metric_entry({"close": float("nan"), "change_pct": float("nan")}))
+        self.assertFalse(_is_valid_metric_entry({"close": 0.0, "change_pct": 0.0}))
+        self.assertTrue(_is_valid_metric_entry({"close": 147.30, "change_pct": 4.35}))
+
+        # 4. Regime evaluator must never propagate NaN
+        reg = determine_global_market_regime({
+            "NASDAQ": {"change_pct": 0.34},
+            "SP500": {"change_pct": 0.06},
+            "SOXX": {"close": float("nan"), "change_pct": float("nan")},
+            "USDKRW": {"close": 1315.58, "change_pct": -0.75},
+            "VIX": {"close": 18.46, "change_pct": 0.44},
+        })
+        self.assertTrue(math.isfinite(reg["soxx_pct"]))
+
 
 if __name__ == "__main__":
     unittest.main()
