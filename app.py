@@ -4735,6 +4735,21 @@ def render_domestic_market_ticker_bar():
         )
         st.markdown(grid_html, unsafe_allow_html=True)
 
+        try:
+            from src.collectors.us_market import fetch_us_market_summary
+            _us_for_guide = fetch_us_market_summary()
+            _dom_action_guide = _us_for_guide.get("action_guide", "")
+            _dom_guide_color = _us_for_guide.get("color", "#475569")
+            if _dom_action_guide:
+                st.markdown(
+                    f'<div style="font-size:0.78rem; line-height:1.5; color:#1E293B; background:#F1F5F9; border-left:4px solid {_dom_guide_color}; padding:8px 12px; border-radius:4px; margin-top:6px; margin-bottom:2px;">'
+                    f'<strong>[당일 국내 정규장 대응 가이드]</strong> {_dom_action_guide}'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
+        except Exception:
+            pass
+
 
 def render_us_market_macro_bar():
     """
@@ -4818,13 +4833,6 @@ def render_us_market_macro_bar():
             f'</div>'
         )
         st.markdown(grid_html, unsafe_allow_html=True)
-
-        st.markdown(
-            f'<div style="font-size:0.78rem; line-height:1.5; color:#1E293B; background:#F1F5F9; border-left:4px solid {regime_color}; padding:8px 12px; border-radius:4px; margin-bottom:4px;">'
-            f'<strong>[당일 국내 정규장 대응 가이드]</strong> {action_guide}'
-            f'</div>',
-            unsafe_allow_html=True
-        )
 
         if sector_notes:
             notes_html = []

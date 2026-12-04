@@ -183,6 +183,21 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         market_block = qa_fn[qa_fn.index('key="btn_switch_market_mode"'):qa_fn.index("if sync_btn:")]
         self.assertIn('st.session_state["qa_has_active_result"] = True', market_block)
 
+    def test_domestic_action_guide_located_under_domestic_market_bar(self):
+        app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        dom_start = content.index("def render_domestic_market_ticker_bar():")
+        us_start = content.index("def render_us_market_macro_bar():")
+        nav_start = content.index("# MAIN TAB NAVIGATION LIFECYCLE")
+
+        dom_fn = content[dom_start:us_start]
+        us_fn = content[us_start:nav_start]
+
+        self.assertIn("[당일 국내 정규장 대응 가이드]", dom_fn)
+        self.assertNotIn("[당일 국내 정규장 대응 가이드]", us_fn)
+
 
 if __name__ == "__main__":
     unittest.main()
