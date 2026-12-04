@@ -5938,11 +5938,20 @@ with _tab1_screener_ctx:
             valid_cols = [c for c in desired_cols if c in df_sc_disp.columns]
             disp_table_sc = df_sc_disp[valid_cols].copy()
 
+            def _sc_text_col(col_label: str, col_width: Optional[str] = None, col_align: Optional[str] = None):
+                kw = {"width": col_width} if col_width else {}
+                if col_align:
+                    try:
+                        return st.column_config.TextColumn(col_label, alignment=col_align, **kw)
+                    except TypeError:
+                        pass
+                return st.column_config.TextColumn(col_label, **kw)
+
             grid_sc = st.dataframe(
                 disp_table_sc,
                 column_config={
-                    "market": st.column_config.TextColumn("시장", width="small"),
-                    "code": st.column_config.TextColumn("코드", width="small"),
+                    "market": _sc_text_col("시장", "small", "center"),
+                    "code": _sc_text_col("코드", "small", "center"),
                     "name": st.column_config.TextColumn("종목명", width="medium"),
                     "close": st.column_config.NumberColumn("현재가", format="%,d원"),
                     "expected_upside_pct": st.column_config.NumberColumn("예상 상승률", help="현시각 이후 당일 동적 예상 추가 상승률 (Q&A와 동일 기준)", format="+%.1f%%"),

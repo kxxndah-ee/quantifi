@@ -265,7 +265,9 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         self.assertNotIn("복수 선택 종목 — 현시각 이후 상승전망 자동 비교", content)
         desired_sec = content[content.index("desired_cols = ["):content.index("valid_cols = [c for c in desired_cols")]
         self.assertLess(desired_sec.index('"close"'), desired_sec.index('"expected_upside_pct"'))
-        grid_cfg_sec = content[content.index('key="screener_result_grid"') - 1600:content.index('key="screener_result_grid"')]
+        grid_cfg_sec = content[content.index('key="screener_result_grid"') - 2200:content.index('key="screener_result_grid"')]
+        self.assertIn('"market": _sc_text_col("시장", "small", "center")', grid_cfg_sec)
+        self.assertIn('"code": _sc_text_col("코드", "small", "center")', grid_cfg_sec)
         self.assertIn('"expected_upside_pct": st.column_config.NumberColumn("예상 상승률"', grid_cfg_sec)
         self.assertIn('"change_pct": st.column_config.NumberColumn("현재가"', grid_cfg_sec)
         self.assertIn('"open_pct": st.column_config.NumberColumn("시가"', grid_cfg_sec)
