@@ -264,7 +264,18 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         self.assertIn('by=["expected_upside_pct", "score", "afternoon_score", "candle_support_pct", "vol_ratio"]', content)
         self.assertNotIn("복수 선택 종목 — 현시각 이후 상승전망 자동 비교", content)
         desired_sec = content[content.index("desired_cols = ["):content.index("valid_cols = [c for c in desired_cols")]
-        self.assertLess(desired_sec.index('"expected_upside_pct"'), desired_sec.index('"close"'))
+        self.assertLess(desired_sec.index('"close"'), desired_sec.index('"expected_upside_pct"'))
+        grid_cfg_sec = content[content.index('key="screener_result_grid"') - 1600:content.index('key="screener_result_grid"')]
+        self.assertIn('"expected_upside_pct": st.column_config.NumberColumn("예상 상승률"', grid_cfg_sec)
+        self.assertIn('"change_pct": st.column_config.NumberColumn("현재가"', grid_cfg_sec)
+        self.assertIn('"open_pct": st.column_config.NumberColumn("시가"', grid_cfg_sec)
+        self.assertIn('"high_pct": st.column_config.NumberColumn("고가"', grid_cfg_sec)
+        self.assertIn('"low_pct": st.column_config.NumberColumn("저가"', grid_cfg_sec)
+        self.assertNotIn("예상 상승률(%)", grid_cfg_sec)
+        self.assertNotIn("현재가(%)", grid_cfg_sec)
+        self.assertNotIn("시가(%)", grid_cfg_sec)
+        self.assertNotIn("고가(%)", grid_cfg_sec)
+        self.assertNotIn("저가(%)", grid_cfg_sec)
         self.assertIn('sc_df = st.session_state.get("screener_results")', content)
         self.assertIn("df_live_bar = pd.DataFrame", content)
 
