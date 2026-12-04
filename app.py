@@ -1431,6 +1431,11 @@ st.markdown("""
             min-width: 0 !important;
             box-sizing: border-box !important;
         }
+        .st-key-pc_screener_qa_split {
+            border-bottom: 1px solid #CBD5E1 !important;
+            padding-bottom: 12px !important;
+            margin-bottom: 10px !important;
+        }
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) {
             display: flex !important;
             flex-direction: row !important;
@@ -1439,8 +1444,6 @@ st.markdown("""
             gap: 16px !important;
             width: 100% !important;
             max-width: 100% !important;
-            border-bottom: 1px solid #CBD5E1 !important;
-            margin-bottom: 8px !important;
             box-sizing: border-box !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_screener_pane),
@@ -1452,7 +1455,7 @@ st.markdown("""
             width: calc(66.6667% - 8px) !important;
             box-sizing: border-box !important;
             padding-right: 2px !important;
-            padding-bottom: 14px !important;
+            padding-bottom: 4px !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_split_qa_pane),
         div[data-testid="stHorizontalBlock"]:has(.st-key-pc_split_screener_pane):has(.st-key-pc_split_qa_pane) > div[data-testid="column"]:has(.st-key-pc_split_qa_pane) {
@@ -1467,7 +1470,7 @@ st.markdown("""
             box-sizing: border-box !important;
             border-left: 1px solid #CBD5E1 !important;
             padding-left: 14px !important;
-            padding-bottom: 14px !important;
+            padding-bottom: 4px !important;
         }
 
         /* 좌측 2/3 스크리너 패널: 겹침/깨짐 방지 반응형 보정 */
@@ -2488,43 +2491,13 @@ def check_app_access() -> bool:
     except Exception:
         pass
 
-    # 4. Render sleek, high-end login gate inside dedicated container
+    # 4. Render sleek login form inside dedicated container
     with auth_slot.container():
         st.markdown(
             """
             <style>
-            .login-card-wrapper {
-                max-width: 440px;
-                margin: 40px auto 16px auto;
-                background: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 12px;
-                padding: 28px 24px 20px 24px;
-                box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
-                text-align: center;
-            }
-            .login-title {
-                font-size: 1.30rem;
-                font-weight: 800;
-                color: #0F172A;
-                letter-spacing: -0.3px;
-                margin-bottom: 4px;
-            }
-            .login-sub {
-                font-size: 0.82rem;
-                color: #64748B;
-                margin-bottom: 20px;
-            }
-            .login-badge {
-                background: #0F172A;
-                color: #FFFFFF;
-                font-weight: 800;
-                font-size: 0.70rem;
-                padding: 2px 8px;
-                border-radius: 4px;
-                display: inline-block;
-                margin-bottom: 12px;
-                letter-spacing: 0.5px;
+            div[data-testid="stForm"]:has(input[type="password"]) {
+                margin-top: 64px !important;
             }
             </style>
             """,
@@ -2533,17 +2506,6 @@ def check_app_access() -> bool:
 
         c1, c2, c3 = st.columns([1, 1.8, 1])
         with c2:
-            st.markdown(
-                """
-                <div class="login-card-wrapper">
-                    <span class="login-badge">RESTRICTED ACCESS</span>
-                    <div class="login-title">QUANTIFI SECURITY GATE</div>
-                    <div class="login-sub">비공개 퀀트 트레이딩 스크리너 · 인가된 소유자 전용</div>
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-
             with st.form("auth_login_form", clear_on_submit=False):
                 entered_pw = st.text_input(
                     "접속 비밀번호",

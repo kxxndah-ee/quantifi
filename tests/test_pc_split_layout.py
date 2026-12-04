@@ -198,6 +198,15 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertIn("[당일 국내 정규장 대응 가이드]", dom_fn)
         self.assertNotIn("[당일 국내 정규장 대응 가이드]", us_fn)
 
+    def test_login_gate_header_card_removed(self):
+        app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        self.assertNotIn("QUANTIFI SECURITY GATE", content)
+        self.assertNotIn("RESTRICTED ACCESS", content)
+        self.assertIn('with st.form("auth_login_form"', content)
+
 
 if __name__ == "__main__":
     unittest.main()
