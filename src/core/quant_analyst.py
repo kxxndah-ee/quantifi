@@ -464,8 +464,232 @@ def _built_in_quant_reasoning(
     }
     is_custom_query = q_clean not in preset_prompts
 
+    import re as _re_qa
+    _feasibility_kws = [
+        "가능", "갈 수", "갈까", "될까", "될 수", "넘길", "넘을",
+        "도달", "찍을", "칠까", "칠 수", "오를 수", "올라갈 수", "할 수 있",
+    ]
+    _is_feasibility_q = any(k in q_lower for k in _feasibility_kws)
+    _is_upper_limit_q = any(k in q_lower for k in [
+        "상한가", "상따", "점상", "연상", "풀상", "상한선", "상한 도달", "상한 갈", "상한 가능", "상한 칠",
+    ])
+    _price_target_match = _re_qa.search(r"(\d[\d,]{2,})\s*원", q_clean) if _is_feasibility_q else None
+    _pct_target_match = (
+        _re_qa.search(r"(\d+(?:\.\d+)?)\s*(?:%|퍼센트|퍼|프로)", q_lower)
+        if (_is_feasibility_q and not any(k in q_lower for k in ["비중", "포트", "시드", "자금", "배팅"]))
+        else None
+    )
+
+    # 0-A. 상한가 도달 가능 여부 / 상한가 확률 정밀 판정
+    if _is_upper_limit_q:
+        try:
+            from src.database.models import get_now_kst
+            now_kst_lim = get_now_kst()
+        except Exception:
+            from datetime import datetime
+            now_kst_lim = datetime.now()
+
+        now_hm_lim = f"{now_kst_lim.hour:02d}:{now_kst_lim.minute:02d}"
+        cm_lim = _compute_complex_quant_metrics(stock_info, q_clean)
+        aft_score_lim = cm_lim["afternoon_score"]
+        dyn_lim = calculate_intraday_dynamic_upside(stock_info, current_dt=now_kst_lim)
+        dyn_room_lim = dyn_lim["room"]
+        dyn_target_lim = dyn_lim["target_price"]
+        time_factor_lim = dyn_lim["time_factor"]
+
+        eff_prev_close = prev_close if prev_close > 0 else (close / (1.0 + change_pct / 100.0) if (close > 0 and (1.0 + change_pct / 100.0) > 0) else close)
+        limit_up_price = round(eff_prev_close * 1.30) if eff_prev_close > 0 else round(close * 1.30)
+        remain_to_limit_pct = max(0.0, ((limit_up_price / close) - 1.0) * 100.0) if close > 0 else max(0.0, 30.0 - change_pct)
+        already_limit_up = (change_pct >= 29.0) or (remain_to_limit_pct <= 0.8)
+
+        if already_limit_up:
+            limit_prob_pct = 92 if candle_support_pct >= 85.0 else 78
+        else:
+            if change_pct >= 22.0:
+                base_prob = 64.0
+            elif change_pct >= 15.0:
+                base_prob = 50.0
+            elif change_pct >= 10.0:
+                base_prob = 32.0
+            elif change_pct >= 5.0:
+                base_prob = 18.0
+            else:
+                base_prob = 8.0
+
+            if est_val_eok >= 1000.0:
+                base_prob += 14.0
+            elif est_val_eok >= 500.0:
+                base_prob += 10.0
+            elif est_val_eok >= 200.0:
+                base_prob += 6.0
+            elif est_val_eok < 50.0:
+                base_prob -= 12.0
+
+            if vol_ratio >= 3.0:
+                base_prob += 10.0
+            elif vol_ratio >= 1.8:
+                base_prob += 6.0
+            elif vol_ratio >= 1.2:
+                base_prob += 2.0
+            elif vol_ratio < 0.8:
+                base_prob -= 10.0
+
+            if candle_support_pct >= 85.0:
+                base_prob += 12.0
+            elif candle_support_pct >= 70.0:
+                base_prob += 6.0
+            elif candle_support_pct < 50.0:
+                base_prob -= 18.0
+
+            if score >= 90.0 and aft_score_lim >= 80.0:
+                base_prob += 10.0
+            elif score >= 75.0 and aft_score_lim >= 65.0:
+                base_prob += 5.0
+            elif score < 60.0:
+                base_prob -= 10.0
+
+            if (now_kst_lim.hour >= 14 and now_kst_lim.minute >= 30) and remain_to_limit_pct > 8.0:
+                base_prob -= 18.0
+            elif (now_kst_lim.hour < 11 or (now_kst_lim.hour == 11 and now_kst_lim.minute <= 30)) and change_pct >= 10.0:
+                base_prob += 5.0
+
+            limit_prob_pct = int(max(5, min(90, round(base_prob))))
+
+        if already_limit_up:
+            lim_verdict = f"이미 상한가 도달·안착 구간 (상한가 유지 가능성 약 {limit_prob_pct}%)"
+            lim_direct = (
+                f"**{name}은 현재가 {close:,.0f}원({change_pct:+.2f}%)으로 이미 당일 상한가(약 {limit_up_price:,.0f}원) 구간에 도달한 상태입니다 ({lim_verdict}).** "
+                f"신규 추격매수(상따)는 상한가 풀림 시 급락 리스크가 크므로 진입을 지양하고, "
+                f"보유자는 매수 잔량 유지 여부를 점검하며 이탈 시 {sl_price:,.0f}원(-{sl_pct:.1f}%) 기준으로 수익을 방어하십시오."
+            )
+        elif limit_prob_pct >= 65:
+            lim_verdict = f"가능 · 높음 (당일 상한가 추정 확률 약 {limit_prob_pct}%)"
+            lim_direct = (
+                f"**네, {name}은 현시각({now_hm_lim}) 기준 당일 상한가(약 {limit_up_price:,.0f}원) 도달 가능성이 높은 구간입니다 ({lim_verdict}).** "
+                f"현재가 {close:,.0f}원({change_pct:+.2f}%)에서 상한가까지 잔여 상승폭은 +{remain_to_limit_pct:.1f}%이며, "
+                f"종합 스코어 {score:.1f}점·오후 탄력 {aft_score_lim:.1f}점·장중 고점 지지력 {candle_support_pct:.0f}%·전일비 거래량 {vol_ratio:.1f}배가 강하게 뒷받침되고 있습니다. "
+                f"단, 당일 고가({resist_1:,.0f}원) 거래량 동반 돌파가 필수이며 윗꼬리 반락 대비 1차 목표가 {dyn_target_lim:,.0f}원(+{dyn_room_lim:.1f}%) 분할 익절 및 {sl_price:,.0f}원(-{sl_pct:.1f}%) 손절 원칙을 병행하십시오."
+            )
+        elif limit_prob_pct >= 40:
+            lim_verdict = f"조건부 가능 · 중간 (당일 상한가 추정 확률 약 {limit_prob_pct}%)"
+            lim_direct = (
+                f"**{name}의 당일 상한가(약 {limit_up_price:,.0f}원) 도달 여부는 [조건부 가능 (추정 확률 약 {limit_prob_pct}%)] 판정입니다.** "
+                f"현재가 {close:,.0f}원({change_pct:+.2f}%) 기준 상한가까지 +{remain_to_limit_pct:.1f}%의 추가 상승이 필요하므로, "
+                f"당일 고점({resist_1:,.0f}원)을 대량 수급으로 재돌파하고 캔들 지지력({candle_support_pct:.0f}%)이 70% 이상 유지될 때만 상한가 직행이 가능합니다. "
+                f"상한가만 기대한 몰빵보다는 1차 동적 목표가 {dyn_target_lim:,.0f}원(+{dyn_room_lim:.1f}%)에서 분할 익절 후 잔여 물량으로 상한가를 노리십시오."
+            )
+        else:
+            lim_verdict = f"가능성 낮음 · 불가 쪽 우세 (당일 상한가 추정 확률 약 {limit_prob_pct}%)"
+            lim_direct = (
+                f"**현재 지표 기준 {name}의 당일 상한가(약 {limit_up_price:,.0f}원) 도달 가능성은 낮습니다 ({lim_verdict}).** "
+                f"현재가 {close:,.0f}원({change_pct:+.2f}%)에서 상한가까지 +{remain_to_limit_pct:.1f}%나 남아 있어 현시각 동적 기대 상승폭(+{dyn_room_lim:.1f}%, 목표 약 {dyn_target_lim:,.0f}원) 대비 요구 상승폭이 과도합니다. "
+                f"상한가 기대 추격매수는 지양하고, 현실적 단기 목표가({dyn_target_lim:,.0f}원) 및 원칙 손절가({sl_price:,.0f}원, -{sl_pct:.1f}%) 기준으로 보수 대응하십시오."
+            )
+
+        ans = f"""> **[수석 애널리스트 핵심 직답]**: {lim_direct}
+
+### **{name} ({code}) 당일 상한가 도달 가능성 퀀트 정밀 진단**
+
+- **질문 분석**: `{q_clean}`
+- **퀀트 산출 결과값 (상한가 가능 여부 판정)**: **{lim_verdict}**
+  - **당일 상한가 기준가 (+30%)**: **약 {limit_up_price:,.0f}원** (현재가 **{close:,.0f}원** 대비 잔여 상승폭 **+{remain_to_limit_pct:.1f}%**)
+  - **현시각({now_hm_lim}) 동적 예상 상승률**: **+{dyn_room_lim:.1f}%** (1차 현실 타겟가 **약 {dyn_target_lim:,.0f}원** | 잔여시간 가중치 **{time_factor_lim:.2f}x**)
+  - **상한가 추진력 지표**: 종합 퀀트 스코어 **{score:.1f}점 ({label})** | 오후 탄력 **{aft_score_lim:.1f}점** | 장중 고점 지지력 **{candle_support_pct:.1f}%**
+  - **수급 에너지**: 전일비 거래량 **{vol_ratio:.2f}배** | 추정 거래대금 **약 {est_val_eok:,.1f}억원**
+  - **핵심 대응 가격대**: 돌파 관문(당일 고가) **{resist_1:,.0f}원** | 1차 분할 익절가 **{dyn_target_lim:,.0f}원** | 원칙 손절가 **{sl_price:,.0f}원 (-{sl_pct:.1f}%)**
+
+**1. 상한가 안착을 위한 3대 필수 체크리스트**
+- **거래대금·매수세 지속**: 현재 추정 거래대금 **약 {est_val_eok:,.1f}억원** 및 전일비 **{vol_ratio:.1f}배**의 수급이 당일 고가(**{resist_1:,.0f}원**) 돌파 시점에 한 번 더 유입되어야 합니다.
+- **윗꼬리 없는 고점 지지력**: 캔들 지지력(현재 **{candle_support_pct:.1f}%**)이 70% 아래로 급락하면 차익실현 매물 출회 신호이므로 상한가 기대치를 낮추어야 합니다.
+- **분할 익절 원칙**: 상한가 직전(+25%~+28%)에는 VI(변동성완화장치) 발동 및 대량 투매가 빈번하므로, 1차 목표가(**{dyn_target_lim:,.0f}원**)에서 비중 50% 이상을 먼저 수익 실현하고 잔여 물량만 상한가 도달 여부를 추적하십시오.
+"""
+
+    # 0-B. 특정 목표가(원) 또는 특정 상승률(%) 도달 가능 여부 판정
+    elif _price_target_match or _pct_target_match:
+        try:
+            from src.database.models import get_now_kst
+            now_kst_t = get_now_kst()
+        except Exception:
+            from datetime import datetime
+            now_kst_t = datetime.now()
+
+        now_hm_t = f"{now_kst_t.hour:02d}:{now_kst_t.minute:02d}"
+        cm_t = _compute_complex_quant_metrics(stock_info, q_clean)
+        aft_score_t = cm_t["afternoon_score"]
+        dyn_t = calculate_intraday_dynamic_upside(stock_info, current_dt=now_kst_t)
+        dyn_room_t = dyn_t["room"]
+        dyn_target_t = dyn_t["target_price"]
+        max_circ_t = dyn_t["max_circuit_room"]
+
+        eff_prev_t = prev_close if prev_close > 0 else (close / (1.0 + change_pct / 100.0) if (close > 0 and (1.0 + change_pct / 100.0) > 0) else close)
+        limit_up_t = round(eff_prev_t * 1.30) if eff_prev_t > 0 else round(close * 1.30)
+
+        if _price_target_match:
+            req_price = float(_price_target_match.group(1).replace(",", ""))
+            req_gain_pct = ((req_price / close) - 1.0) * 100.0 if close > 0 else 0.0
+            target_desc = f"목표가 {req_price:,.0f}원 (현재가 대비 {req_gain_pct:+.1f}%)"
+            exceeds_limit = (limit_up_t > 0 and req_price > limit_up_t * 1.002)
+        else:
+            raw_pct_val = float(_pct_target_match.group(1))
+            is_additional = any(k in q_lower for k in ["더", "추가", "앞으로", "이후", "부터"])
+            if is_additional or raw_pct_val <= change_pct:
+                req_gain_pct = raw_pct_val
+                req_price = close * (1.0 + req_gain_pct / 100.0) if close > 0 else 0.0
+                target_desc = f"추가 +{req_gain_pct:.1f}% 상승 (약 {req_price:,.0f}원)"
+            else:
+                req_price = eff_prev_t * (1.0 + raw_pct_val / 100.0) if eff_prev_t > 0 else close * (1.0 + raw_pct_val / 100.0)
+                req_gain_pct = ((req_price / close) - 1.0) * 100.0 if close > 0 else raw_pct_val
+                target_desc = f"당일 등락률 +{raw_pct_val:.1f}% (약 {req_price:,.0f}원, 현재가 대비 +{req_gain_pct:.1f}%)"
+            exceeds_limit = (req_gain_pct > max_circ_t + 0.3)
+
+        if req_gain_pct <= 0.0:
+            feas_verdict = "이미 도달 완료"
+            feas_direct = (
+                f"**{name}은 현재가 {close:,.0f}원({change_pct:+.2f}%)으로 질문하신 {target_desc} 구간을 이미 충족한 상태입니다.** "
+                f"현시각({now_hm_t}) 이후 추가 기대 상승 여력은 약 +{dyn_room_t:.1f}%(약 {dyn_target_t:,.0f}원)이며, 원칙 손절가 {sl_price:,.0f}원(-{sl_pct:.1f}%) 기준으로 수익을 관리하십시오."
+            )
+        elif exceeds_limit:
+            feas_verdict = "당일 도달 불가 (상한가 한도 초과 · 익일 이후 구간)"
+            feas_direct = (
+                f"**아니오, 질문하신 {target_desc}은 {name}의 당일 상한가 한도(약 {limit_up_t:,.0f}원, 잔여 +{max_circ_t:.1f}%)를 초과하므로 오늘 장중 도달은 불가능합니다.** "
+                f"당일 장중 현실적 기대 상승폭은 약 +{dyn_room_t:.1f}%(목표 약 {dyn_target_t:,.0f}원)이며, 해당 가격대는 익일 이후 추가 상승 파동(스윙)에서 대응해야 합니다."
+            )
+        elif req_gain_pct <= max(1.5, dyn_room_t * 1.15) and aft_score_t >= 60.0:
+            feas_verdict = f"가능 · 높음 (현시각 동적 예상 +{dyn_room_t:.1f}% 범위 내)"
+            feas_direct = (
+                f"**네, {name}의 {target_desc}은 현시각({now_hm_t}) 기준 [도달 가능 (높음)] 판정입니다.** "
+                f"동적 예상 상승 여력(+{dyn_room_t:.1f}%, 목표 약 {dyn_target_t:,.0f}원)과 오후 탄력({aft_score_t:.1f}점)·고점 지지력({candle_support_pct:.0f}%) 범위 안에 있으므로 "
+                f"목표 부근 도달 시 분할 익절하고, {sl_price:,.0f}원(-{sl_pct:.1f}%) 이탈 시 손절 대응하십시오."
+            )
+        elif req_gain_pct <= max(3.0, dyn_room_t * 2.0) and aft_score_t >= 50.0:
+            feas_verdict = f"조건부 가능 · 중간 (추가 거래량 돌파 필요)"
+            feas_direct = (
+                f"**{name}의 {target_desc}은 [조건부 가능 (중간)] 판정입니다.** "
+                f"현재 동적 예상 상승폭(+{dyn_room_t:.1f}%, 약 {dyn_target_t:,.0f}원)보다 다소 높은 수준이므로 당일 고가({resist_1:,.0f}원) 재돌파와 거래량 추가 유입이 선행되어야 도달 가능합니다. "
+                f"1차 목표가 {dyn_target_t:,.0f}원에서 일부 익절 후 잔여 물량으로 목표 달성 여부를 추적하십시오."
+            )
+        else:
+            feas_verdict = f"당일 도달 가능성 낮음 (요구폭 +{req_gain_pct:.1f}% > 예상 여력 +{dyn_room_t:.1f}%)"
+            feas_direct = (
+                f"**현재 지표 기준 {name}의 {target_desc}은 [당일 도달 가능성 낮음] 판정입니다.** "
+                f"필요 상승폭(+{req_gain_pct:.1f}%)이 현시각 동적 예상 상승 여력(+{dyn_room_t:.1f}%, 목표 약 {dyn_target_t:,.0f}원) 대비 크므로, "
+                f"무리한 목표 고수보다는 {dyn_target_t:,.0f}원 부근 분할 익절 및 {sl_price:,.0f}원(-{sl_pct:.1f}%) 손절 관리를 권장합니다."
+            )
+
+        ans = f"""> **[수석 애널리스트 핵심 직답]**: {feas_direct}
+
+### **{name} ({code}) 목표 도달 가능 여부 퀀트 정밀 진단**
+
+- **질문 분석**: `{q_clean}` (판정 대상: `{target_desc}`)
+- **퀀트 산출 결과값 (도달 가능 여부)**: **{feas_verdict}**
+  - **현재가 / 등락률**: **{close:,.0f}원** ({change_pct:+.2f}%) | 당일 상한가 한도: **약 {limit_up_t:,.0f}원** (잔여 **+{max_circ_t:.1f}%**)
+  - **요구 상승폭 vs 현시각({now_hm_t}) 동적 예상 상승률**: 요구 **{req_gain_pct:+.1f}%** vs 퀀트 예상 **+{dyn_room_t:.1f}%** (타겟 **약 {dyn_target_t:,.0f}원**)
+  - **모멘텀·수급 근거**: 종합 스코어 **{score:.1f}점 ({label})** | 오후 탄력 **{aft_score_t:.1f}점** | 고점 지지력 **{candle_support_pct:.1f}%** | 거래량 전일비 **{vol_ratio:.2f}배**
+  - **대응 타점**: 1차 지지선 **{support_1:,.0f}원** | 돌파 저항선 **{resist_1:,.0f}원** | 원칙 손절가 **{sl_price:,.0f}원 (-{sl_pct:.1f}%)**
+"""
+
     # 1. 오후장 / 현시각 이후 / 실시간 기대 상승률 / 추가 상승 여력 / 얼마나 더 갈까 / 상승폭
-    if any(k in q_lower for k in [
+    elif any(k in q_lower for k in [
         "오후", "오후장", "장후반", "1시", "2시", "3시", "12시", "점심", "마감", "장마감", "종가",
         "현시각", "현 시각", "현재 시각", "현재시각", "지금부터", "지금 이후", "현시점",
         "상승율", "상승률", "상승 폭", "상승폭", "기대수익", "기대수익률", "기대 수익률",
@@ -1250,7 +1474,29 @@ def _built_in_quant_reasoning(
         topic_summary = ", ".join(q_words[:3]) if q_words else "단기 주가 및 수급 방향성"
 
         is_active_breakout_q = (score >= 75.0) or (est_val_eok >= 200.0 and change_pct >= 3.0 and candle_support_pct >= 60.0)
-        if is_active_breakout_q:
+        if _is_feasibility_q:
+            if is_active_breakout_q:
+                outlook_verdict = f"가능 · 상방 모멘텀 우위 (종합 퀀트 스코어 {score:.1f}점 · 오후 탄력 {aft_score:.1f}점 · {label})"
+                custom_direct = (
+                    f"**네, {name}은 현재 퀀트 지표 기준 [가능 · 상방 모멘텀 우위] 판정입니다 ({outlook_verdict}).** "
+                    f"현재가 {close:,.0f}원({change_pct:+.2f}%)은 1차 지지선({support_1:,.0f}원)을 방어하며 고점 지지력 {candle_support_pct:.0f}%·전일비 거래량 {vol_ratio:.1f}배를 유지 중이므로, "
+                    f"1차 목표가 {tp_price:,.0f}원(+{tp_pct:.1f}%), 원칙 손절가 {sl_price:,.0f}원(-{sl_pct:.1f}%)의 손익비 {rr_ratio:.2f}:1 구조로 분할 대응하십시오."
+                )
+            elif score >= 60.0 or (est_val_eok >= 150.0 and change_pct >= 2.0):
+                outlook_verdict = f"조건부 가능 · 지지선 확인 필요 (종합 퀀트 스코어 {score:.1f}점 · 오후 탄력 {aft_score:.1f}점 · {label})"
+                custom_direct = (
+                    f"**{name}은 현재 지표 기준 [조건부 가능] 판정입니다 ({outlook_verdict}).** "
+                    f"1차 지지선 {support_1:,.0f}원 안착과 거래량 재유입이 확인될 때 유효하며, "
+                    f"목표가 {tp_price:,.0f}원(+{tp_pct:.1f}%) 및 원칙 손절가 {sl_price:,.0f}원(-{sl_pct:.1f}%) 기준으로 보수적 분할 대응하십시오."
+                )
+            else:
+                outlook_verdict = f"가능성 낮음 · 보수적 관망 권고 (종합 퀀트 스코어 {score:.1f}점 · 오후 탄력 {aft_score:.1f}점 · {label})"
+                custom_direct = (
+                    f"**현재 퀀트 지표 기준 {name}은 [가능성 낮음 · 보수적 관망] 판정입니다 ({outlook_verdict}).** "
+                    f"당일 거래대금 및 수급 강도가 상방 돌파를 확신하기에 미흡하므로, "
+                    f"무리한 진입을 지양하고 1차 지지선({support_1:,.0f}원) 및 원칙 손절선({sl_price:,.0f}원, -{sl_pct:.1f}%) 방어 여부를 먼저 확인하십시오."
+                )
+        elif is_active_breakout_q:
             outlook_verdict = f"상방 모멘텀 우위 (종합 퀀트 스코어 {score:.1f}점 · 오후 탄력 {aft_score:.1f}점 · {label})"
             custom_direct = (
                 f"**{name}에 대한 퀀트 종합 판정은 [{outlook_verdict}]입니다.** "

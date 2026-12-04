@@ -154,6 +154,80 @@ class TestQuantAnalyst(unittest.TestCase):
         self.assertIn("눌림목 구간", ans_calc)
         self.assertIn("246,000원 ~ 248,000원", ans_calc)
 
+    def test_upper_limit_and_feasibility_queries(self):
+        # 1. Strong leader asking "한빛레이저 상한가 가능해?"
+        hanbit = {
+            "name": "한빛레이저",
+            "code": "452190",
+            "market": "KOSDAQ",
+            "sector": "전기/전자",
+            "close": 5810,
+            "change_pct": 19.92,
+            "open": 5100,
+            "high": 5880,
+            "low": 5050,
+            "prev_close": 4845,
+            "volume": 12000000,
+            "est_trading_val_krw": 700_000_000_000,
+            "score": 97.0,
+            "label": "초강세(급등주도)",
+            "vol_ratio": 4.2,
+            "rsi": 72.0,
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+        }
+        ans_lim = generate_quant_expert_answer(hanbit, "한빛레이저 상한가 가능해?")
+        self.assertIn("당일 상한가 도달 가능성", ans_lim)
+        self.assertIn("추정 확률", ans_lim)
+        self.assertIn("가능", ans_lim)
+        self.assertNotIn("이슈와 관련하여", ans_lim)
+
+        # 2. Weak stock asking "상한가 가능해?" -> explicit low probability verdict
+        weak_stock = {
+            "name": "약세테스트",
+            "code": "000001",
+            "close": 10150,
+            "change_pct": 1.5,
+            "open": 10200,
+            "high": 10400,
+            "low": 10050,
+            "prev_close": 10000,
+            "volume": 50000,
+            "est_trading_val_krw": 500_000_000,
+            "score": 45.0,
+            "vol_ratio": 0.6,
+            "rsi": 42.0,
+            "tp_pct": 3.0,
+            "sl_pct": 2.0,
+        }
+        ans_weak = generate_quant_expert_answer(weak_stock, "상한가 가능해?")
+        self.assertIn("가능성 낮음", ans_weak)
+        self.assertIn("추정 확률", ans_weak)
+
+        # 3. Already limit-up stock asking "상한가 가능해?"
+        already_lim = dict(hanbit, close=6290, change_pct=29.82, high=6290)
+        ans_already = generate_quant_expert_answer(already_lim, "상한가 가능해?")
+        self.assertIn("이미 상한가 도달·안착 구간", ans_already)
+
+        # 4. Specific price target exceeding daily upper limit -> explicit 불가
+        ans_over = generate_quant_expert_answer(hanbit, "한빛레이저 8,000원 가능해?")
+        self.assertIn("당일 도달 불가", ans_over)
+
+        # 5. Specific feasible price target within intraday range -> explicit 가능
+        ans_ok_price = generate_quant_expert_answer(hanbit, "한빛레이저 5,950원 가능해?")
+        self.assertIn("목표 도달 가능 여부", ans_ok_price)
+        self.assertIn("가능", ans_ok_price)
+
+        # 6. Specific percentage feasibility query
+        ans_pct = generate_quant_expert_answer(hanbit, "한빛레이저 5% 더 오를 수 있어?")
+        self.assertIn("목표 도달 가능 여부", ans_pct)
+        self.assertIn("가능", ans_pct)
+
+        # 7. Generic feasibility question fallback still answers 가능 여부 directly
+        ans_gen_feas = generate_quant_expert_answer(hanbit, "한빛레이저 추가 돌파 가능해?")
+        self.assertIn("가능", ans_gen_feas)
+        self.assertNotIn("이슈와 관련하여", ans_gen_feas)
+
 
 if __name__ == "__main__":
     unittest.main()
