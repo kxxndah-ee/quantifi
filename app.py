@@ -5960,41 +5960,53 @@ with _tab1_screener_ctx:
                         pass
                 return st.column_config.TextColumn(col_label, **kw)
 
-            grid_sc = st.dataframe(
-                disp_table_sc,
-                column_config={
-                    "market": _sc_text_col("시장", "small", "center"),
-                    "code": _sc_text_col("코드", "small", "center"),
-                    "name": st.column_config.TextColumn("종목명", width="medium"),
-                    "close": st.column_config.NumberColumn("현재가", format="%,d원"),
-                    "expected_upside_pct": st.column_config.NumberColumn("예상 상승률", help="현시각 이후 당일 동적 예상 추가 상승률 (Q&A와 동일 기준)", format="+%.1f%%"),
-                    "change_pct": st.column_config.NumberColumn("현재가", help="전일 종가 대비 현재가 등락률", format="%+.2f%%"),
-                    "open_pct": st.column_config.NumberColumn("시가", help="전일 종가 대비 당일 시초가 등락률", format="%+.2f%%"),
-                    "high_pct": st.column_config.NumberColumn("고가", help="전일 종가 대비 당일 최고가 등락률", format="%+.2f%%"),
-                    "low_pct": st.column_config.NumberColumn("저가", help="전일 종가 대비 당일 최저가 등락률", format="%+.2f%%"),
-                    "score": st.column_config.ProgressColumn("익일스코어", min_value=0, max_value=100, format="%.1f점"),
-                    "label": st.column_config.TextColumn("전망"),
-                    "premarket_sector_tag": st.column_config.TextColumn("미장 섹터 연동", width="medium"),
-                    "gap_anomaly_tag": st.column_config.TextColumn("시초 갭 검증", width="medium"),
-                    "reason_summary": st.column_config.TextColumn("선정 핵심 근거", width="large"),
-                    "vol_ratio": st.column_config.NumberColumn("거래량비", format="%.1f배"),
-                    "rsi": st.column_config.NumberColumn("RSI", format="%.1f"),
-                },
-                hide_index=True,
-                use_container_width=True,
-                selection_mode=["multi-row", "single-cell"],
-                on_select="rerun",
-                height=sc_table_height,
-                key="screener_result_grid"
-            )
+            _used_centered_v2_table = False
+            try:
+                from src.ui.screener_table import render_centered_screener_table
+                sel_sc_rows, clicked_sc_name_row, _used_centered_v2_table = render_centered_screener_table(
+                    disp_table_sc,
+                    height=sc_table_height + 6,
+                    key="screener_centered_grid_v2",
+                )
+            except Exception:
+                _used_centered_v2_table = False
 
-            # Row Selection Inspector Panel (체크박스 선택 + 종목명 셀 클릭 동시 지원)
-            grid_sel = getattr(grid_sc, "selection", None)
-            sel_sc_rows, clicked_sc_name_row = extract_selected_rows_from_grid(
-                grid_sel,
-                len(df_sc_disp),
-                allowed_cell_cols=("name", "종목명"),
-            )
+            if not _used_centered_v2_table:
+                grid_sc = st.dataframe(
+                    disp_table_sc,
+                    column_config={
+                        "market": _sc_text_col("시장", "small", "center"),
+                        "code": _sc_text_col("코드", "small", "center"),
+                        "name": st.column_config.TextColumn("종목명", width="medium"),
+                        "close": st.column_config.NumberColumn("현재가", format="%,d원"),
+                        "expected_upside_pct": st.column_config.NumberColumn("예상 상승률", help="현시각 이후 당일 동적 예상 추가 상승률 (Q&A와 동일 기준)", format="+%.1f%%"),
+                        "change_pct": st.column_config.NumberColumn("현재가", help="전일 종가 대비 현재가 등락률", format="%+.2f%%"),
+                        "open_pct": st.column_config.NumberColumn("시가", help="전일 종가 대비 당일 시초가 등락률", format="%+.2f%%"),
+                        "high_pct": st.column_config.NumberColumn("고가", help="전일 종가 대비 당일 최고가 등락률", format="%+.2f%%"),
+                        "low_pct": st.column_config.NumberColumn("저가", help="전일 종가 대비 당일 최저가 등락률", format="%+.2f%%"),
+                        "score": st.column_config.ProgressColumn("익일스코어", min_value=0, max_value=100, format="%.1f점"),
+                        "label": st.column_config.TextColumn("전망"),
+                        "premarket_sector_tag": st.column_config.TextColumn("미장 섹터 연동", width="medium"),
+                        "gap_anomaly_tag": st.column_config.TextColumn("시초 갭 검증", width="medium"),
+                        "reason_summary": st.column_config.TextColumn("선정 핵심 근거", width="large"),
+                        "vol_ratio": st.column_config.NumberColumn("거래량비", format="%.1f배"),
+                        "rsi": st.column_config.NumberColumn("RSI", format="%.1f"),
+                    },
+                    hide_index=True,
+                    use_container_width=True,
+                    selection_mode=["multi-row", "single-cell"],
+                    on_select="rerun",
+                    height=sc_table_height,
+                    key="screener_result_grid"
+                )
+
+                # Row Selection Inspector Panel (체크박스 선택 + 종목명 셀 클릭 동시 지원)
+                grid_sel = getattr(grid_sc, "selection", None)
+                sel_sc_rows, clicked_sc_name_row = extract_selected_rows_from_grid(
+                    grid_sel,
+                    len(df_sc_disp),
+                    allowed_cell_cols=("name", "종목명"),
+                )
 
             if sel_sc_rows and len(sel_sc_rows) > 0:
                 if len(sel_sc_rows) > 1:
