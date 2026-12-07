@@ -2273,8 +2273,12 @@ st.markdown("""
 
 
 def is_test_environment() -> bool:
-    """Detects if code is being executed in a test runner or imported without live Streamlit server."""
-    if "unittest" in sys.modules or "pytest" in sys.modules:
+    """
+    Detects if code is being executed in a test runner or imported without a live Streamlit server.
+    NOTE: Never check `"unittest" in sys.modules`, because scientific libraries (e.g., scikit-learn /
+    hmmlearn) import `unittest` at runtime inside production Streamlit servers, which would bypass auth.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
         return True
     if hasattr(st, "runtime") and hasattr(st.runtime, "exists") and not st.runtime.exists():
         return True

@@ -10,6 +10,14 @@ class TestAppAuthentication(unittest.TestCase):
     def test_is_test_environment(self):
         self.assertTrue(app.is_test_environment())
 
+    def test_live_streamlit_runtime_enforces_auth_even_if_unittest_imported(self):
+        """sklearn/hmmlearn import unittest in production; live Streamlit server must NOT bypass auth."""
+        self.assertIn("unittest", sys.modules)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PYTEST_CURRENT_TEST", None)
+            with patch.object(app.st.runtime, "exists", return_value=True):
+                self.assertFalse(app.is_test_environment())
+
     def test_check_app_access_in_test_env_returns_true(self):
         self.assertTrue(app.check_app_access())
 
