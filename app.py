@@ -7865,7 +7865,7 @@ def render_btc_regime_tab(mobile_view: Optional[bool] = None):
                 with bf_c1:
                     btc_user_q = st.text_input(
                         "비트코인 질문 입력",
-                        placeholder="비트코인에 대해 질문하세요 (예: 지금 바닥인가요? 얼마에 분할 매수하면 좋을까요?)",
+                        placeholder="",
                         label_visibility="collapsed",
                         key="input_btc_qa_custom"
                     )
