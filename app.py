@@ -4056,12 +4056,18 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
             c_prompt = (custom_q_input or "").strip()
             if c_prompt:
                 c_prompt = re.sub(r"^(\[[^\]]+\]\s*)+", "", c_prompt).strip()
+                _has_active_qa_stock = bool(
+                    st.session_state.get("qa_has_active_result", False)
+                    and st.session_state.get("qa_view_mode", "stock") == "stock"
+                )
                 parsed = extract_stock_and_question_from_query(
                     c_prompt,
                     current_code=curr_target_code,
-                    fallback_top_code=def_top_code
+                    fallback_top_code=def_top_code,
+                    has_active_stock=_has_active_qa_stock,
                 )
-                matched_codes = parsed.get("codes", [parsed["code"]])
+                matched_codes = [str(c).strip().zfill(6) for c in parsed.get("codes", [parsed["code"]]) if str(c).strip()]
+                matched_codes = list(dict.fromkeys(matched_codes))
                 eff_question = parsed["question"]
                 is_stock_only = parsed["is_stock_only"]
 
@@ -4105,7 +4111,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                         ranked_comp = rank_stocks_for_intraday_upside(comp_payloads, question=eff_question)
                         ranked_payloads = [m["raw_stock"] for m in ranked_comp] if ranked_comp else comp_payloads
                         winner_payload = ranked_payloads[0]
-                        resolved_code = winner_payload["code"]
+                        resolved_code = str(winner_payload["code"]).strip().zfill(6)
                         t_prev_hist = st.session_state.get(f"qa_hist_{resolved_code}", [])
                         try:
                             ans = generate_quant_expert_answer(winner_payload, eff_question, compare_stocks=ranked_payloads, chat_history=t_prev_hist)
@@ -4116,7 +4122,8 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                     st.session_state["qa_console_target_code"] = resolved_code
                     st.session_state["qa_has_active_result"] = True
 
-                    for c_code in matched_codes:
+                    _target_codes_to_store = list(dict.fromkeys([resolved_code] + matched_codes))
+                    for c_code in _target_codes_to_store:
                         t_q_key = f"qa_active_q_{c_code}"
                         t_ans_key = f"qa_active_ans_{c_code}"
                         t_hist_key = f"qa_hist_{c_code}"
@@ -4246,14 +4253,24 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                     disp_title = f"[{name} ({code})] {clean_choice_str}"
             q_ans = st.session_state.get(qa_active_ans_key, "")
             if not q_ans and clean_choice_str:
-                parsed_q = extract_stock_and_question_from_query(clean_choice_str, current_code=code, fallback_top_code=def_top_code)
-                q_codes = parsed_q.get("codes", [parsed_q["code"]])
+                parsed_q = extract_stock_and_question_from_query(
+                    clean_choice_str,
+                    current_code=code,
+                    fallback_top_code=def_top_code,
+                    has_active_stock=True,
+                )
+                q_codes = [str(c).strip().zfill(6) for c in parsed_q.get("codes", [parsed_q["code"]]) if str(c).strip()]
+                if len(q_codes) < 2 and len(compared_codes) >= 2:
+                    q_codes = [str(c).strip().zfill(6) for c in compared_codes if str(c).strip()]
+                q_codes = list(dict.fromkeys(q_codes))
                 if len(q_codes) >= 2:
                     c_payloads = [get_stock_factsheet_payload(c) for c in q_codes]
+                    ranked_c = rank_stocks_for_intraday_upside(c_payloads, question=parsed_q["question"])
+                    ranked_c_payloads = [m["raw_stock"] for m in ranked_c] if ranked_c else c_payloads
                     q_ans = generate_quant_expert_answer(
-                        payload,
+                        ranked_c_payloads[0],
                         parsed_q["question"],
-                        compare_stocks=c_payloads,
+                        compare_stocks=ranked_c_payloads,
                         chat_history=st.session_state.get(qa_hist_key, [])
                     )
                 else:

@@ -54,14 +54,16 @@ def generate_quant_expert_answer(
         stocks_list = list(compare_stocks)
     else:
         matched = extract_all_stocks_from_query(question or "")
+        primary_code = str(stock_info.get("code") or "").strip().zfill(6) if stock_info else ""
         if len(matched) >= 2:
-            primary_code = str(stock_info.get("code") or "").strip().zfill(6) if stock_info else ""
             for m in matched[:5]:
                 mc = m["code"]
                 if primary_code and mc == primary_code and stock_info:
                     stocks_list.append(stock_info)
                 else:
                     stocks_list.append(build_stock_quant_snapshot(mc))
+        elif len(matched) == 1 and primary_code and matched[0]["code"] != primary_code and stock_info and _has_comparative_intent(question or ""):
+            stocks_list = [stock_info, build_stock_quant_snapshot(matched[0]["code"])]
 
     key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
@@ -178,10 +180,18 @@ def _call_gemini_quant_expert(
     except Exception:
         pass
 
-    if compare_stocks and len(compare_stocks) >= 2:
+    is_multi_compare = bool(compare_stocks and len(compare_stocks) >= 2)
+    if is_multi_compare:
         context_data = "\n".join(_format_one_stock_context(s, i + 1) for i, s in enumerate(compare_stocks))
+        compared_labels = ", ".join(f"{s.get('name', s.get('code', ''))}({s.get('code', '')})" for s in compare_stocks)
+        compare_directive = (
+            f"\n\n[복수 종목 비교 분석 필수 지침]: 비교 대상 종목은 총 {len(compare_stocks)}개({compared_labels})입니다. "
+            "반드시 제공된 모든 종목을 누락 없이 1:1 대조 비교 표(현재가·등락률·예상 상승률·퀀트 스코어·거래량비·RSI·목표가/손절가)와 "
+            "종목별 개별 매매 전략으로 모두 분석하고, 최종 우위 1위 종목과 그 근거를 명확히 판정하십시오. 절대로 한 종목만 분석하지 마십시오."
+        )
     else:
         context_data = _format_one_stock_context(stock_info, 1)
+        compare_directive = ""
 
     hist_text = ""
     if chat_history and len(chat_history) > 0:
@@ -203,7 +213,7 @@ def _call_gemini_quant_expert(
     )
 
     prompt_content = (
-        f"{system_instruction}{instruction_addon}\n\n{macro_text}{context_data}\n\n"
+        f"{system_instruction}{instruction_addon}{compare_directive}\n\n{macro_text}{context_data}\n\n"
         f"{hist_text}[사용자 질문]: {question}\n\n"
         "[필수 작성 형식]: 반드시 답변 맨 첫 줄에 '> **[수석 애널리스트 핵심 직답]**: [사용자의 핵심 질문에 대한 명확한 결론 직답 1~2문장]'을 작성하고, 그 아래에 구체적인 퀀트 수치 근거와 매매 전략을 서술하십시오."
     )
@@ -218,7 +228,7 @@ def _call_gemini_quant_expert(
         ],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 1000
+            "maxOutputTokens": 1600 if is_multi_compare else 1000
         }
     }
 
@@ -2167,12 +2177,78 @@ _STOCK_ALIASES: Dict[str, tuple] = {
     "삼전": ("005930", "삼성전자"),
     "하닉": ("000660", "SK하이닉스"),
     "하이닉스": ("000660", "SK하이닉스"),
-    "현차": ("005380", "현대차"),
+    "현차": ("005380", "현대자동차"),
+    "현대차": ("005380", "현대자동차"),
+    "기아차": ("000270", "기아"),
     "네이버": ("035420", "NAVER"),
     "포스코": ("005490", "POSCO홀딩스"),
+    "포스코홀딩스": ("005490", "POSCO홀딩스"),
     "엘지에너지솔루션": ("373220", "LG에너지솔루션"),
+    "엘지엔솔": ("373220", "LG에너지솔루션"),
+    "LG엔솔": ("373220", "LG에너지솔루션"),
+    "lg엔솔": ("373220", "LG에너지솔루션"),
+    "엔솔": ("373220", "LG에너지솔루션"),
     "엘지전자": ("066570", "LG전자"),
+    "엘지화학": ("051910", "LG화학"),
+    "엘지이노텍": ("011070", "LG이노텍"),
+    "엘지디스플레이": ("034220", "LG디스플레이"),
+    "엘지유플러스": ("032640", "LG유플러스"),
     "셀트리온제약": ("068760", "셀트리온제약"),
+    "삼성화재": ("000810", "삼성화재해상보험"),
+    "한국전력": ("015760", "한국전력공사"),
+    "한전": ("015760", "한국전력공사"),
+    "한국가스": ("036460", "한국가스공사"),
+    "가스공사": ("036460", "한국가스공사"),
+    "삼성SDS": ("018260", "삼성에스디에스"),
+    "삼성sds": ("018260", "삼성에스디에스"),
+    "에스디에스": ("018260", "삼성에스디에스"),
+    "삼성에스디아이": ("006400", "삼성SDI"),
+    "삼바": ("207940", "삼성바이오로직스"),
+    "삼성바이오": ("207940", "삼성바이오로직스"),
+    "엔씨소프트": ("036570", "NC"),
+    "엔씨": ("036570", "NC"),
+    "NC소프트": ("036570", "NC"),
+    "LIG넥스원": ("079550", "LIG디펜스앤에어로스페이스"),
+    "lig넥스원": ("079550", "LIG디펜스앤에어로스페이스"),
+    "넥스원": ("079550", "LIG디펜스앤에어로스페이스"),
+    "엘아이지넥스원": ("079550", "LIG디펜스앤에어로스페이스"),
+    "에쓰오일": ("010950", "S-Oil"),
+    "에스오일": ("010950", "S-Oil"),
+    "S-OIL": ("010950", "S-Oil"),
+    "SOIL": ("010950", "S-Oil"),
+    "현대중공업": ("329180", "HD현대중공업"),
+    "한국조선해양": ("009540", "HD한국조선해양"),
+    "현대일렉트릭": ("267260", "HD현대일렉트릭"),
+    "현대마린솔루션": ("443060", "HD현대마린솔루션"),
+    "한화에어로": ("012450", "한화에어로스페이스"),
+    "두산에너빌": ("034020", "두산에너빌리티"),
+    "에코비엠": ("247540", "에코프로비엠"),
+    "신한금융": ("055550", "신한지주"),
+    "신한금융지주": ("055550", "신한지주"),
+    "하나금융": ("086790", "하나금융지주"),
+    "우리금융": ("316140", "우리금융지주"),
+    "KB금융지주": ("105560", "KB금융"),
+    "케이비금융": ("105560", "KB금융"),
+    "카뱅": ("323410", "카카오뱅크"),
+    "JYP": ("035900", "JYP Ent."),
+    "jyp": ("035900", "JYP Ent."),
+    "제이와이피": ("035900", "JYP Ent."),
+    "JYP엔터": ("035900", "JYP Ent."),
+    "YG": ("122870", "와이지엔터테인먼트"),
+    "yg": ("122870", "와이지엔터테인먼트"),
+    "YG엔터": ("122870", "와이지엔터테인먼트"),
+    "와이지엔터": ("122870", "와이지엔터테인먼트"),
+    "와이지": ("122870", "와이지엔터테인먼트"),
+    "SM": ("041510", "에스엠"),
+    "sm": ("041510", "에스엠"),
+    "SM엔터": ("041510", "에스엠"),
+    "에스엠엔터": ("041510", "에스엠"),
+    "알테": ("196170", "알테오젠"),
+    "리가켐": ("141080", "리가켐바이오"),
+    "한미반도": ("042700", "한미반도체"),
+    "에이치엠엠": ("011200", "HMM"),
+    "KAI": ("047810", "한국항공우주"),
+    "한국전력기술": ("052690", "한전기술"),
 }
 
 _STOCK_ALIAS_NOTES: Dict[str, str] = {
@@ -2199,9 +2275,12 @@ _QUESTION_STOPWORDS = {
 }
 
 
+_UNIVERSE_RAW_ALIASES_CACHE: Optional[List[tuple]] = None
+
+
 def _load_universe_pairs() -> List[tuple]:
     """Loads (code, name) pairs from universe table sorted by name length descending."""
-    global _UNIVERSE_CACHE
+    global _UNIVERSE_CACHE, _UNIVERSE_RAW_ALIASES_CACHE
     if _UNIVERSE_CACHE is not None:
         return _UNIVERSE_CACHE
     try:
@@ -2213,17 +2292,71 @@ def _load_universe_pairs() -> List[tuple]:
             )
             from src.collectors.krx_universe import normalize_stock_name
             rows = cur.fetchall()
-            _UNIVERSE_CACHE = [(str(r[0]).strip().zfill(6), normalize_stock_name(str(r[1]).strip(), str(r[0]).strip())) for r in rows if r[0] and r[1]]
+            pairs = []
+            raw_aliases = []
+            for r in rows:
+                if not r[0] or not r[1]:
+                    continue
+                c_str = str(r[0]).strip().zfill(6)
+                raw_n = str(r[1]).strip()
+                norm_n = normalize_stock_name(raw_n, c_str)
+                pairs.append((c_str, norm_n))
+                if raw_n and raw_n.lower() != norm_n.lower() and len(raw_n) >= 2:
+                    raw_aliases.append((c_str, raw_n))
+            _UNIVERSE_CACHE = pairs
+            _UNIVERSE_RAW_ALIASES_CACHE = raw_aliases
             return _UNIVERSE_CACHE
     except Exception as e:
         logger.warning(f"Failed to load universe cache in quant_analyst: {e}")
         return []
 
 
+_COMPARATIVE_INTENT_KEYWORDS = (
+    "비교", "대비", "보다", "둘 중", "둘중", "어느 게", "어느게",
+    "어느 쪽", "어느쪽", "뭐가 더", "어디가 더", "누가 더", "어떤 게 더", "어떤게 더",
+    "더 좋은", "더 나은", "더 높", "더 오를", "더 유리", "우위", "vs",
+)
+
+_COMPARATIVE_NON_COMPANY_WORDS = {
+    "비교", "비교해줘", "비교해주세요", "비교해", "비교분석", "비교좀", "대비", "보다", "둘", "둘중", "중", "중에", "중에서",
+    "어느", "어느게", "어느쪽", "뭐가", "뭐", "어디가", "누가", "더", "좋은", "좋아", "좋을까", "나은", "나아", "나을까",
+    "높은", "높아", "높을까", "오를", "오를까", "유리", "유리해", "유리할까", "우위", "vs", "이랑", "랑", "하고", "와", "과",
+    "이거", "이거랑", "이거와", "이것", "이것과", "이것랑", "현재", "현재종목", "이종목", "해당", "해당종목", "기존", "기존종목",
+    "종목", "주식", "추천", "선택", "고르", "골라줘", "알려줘", "분석해줘", "어때", "어떨까", "어떤가요", "살까", "매수",
+}
+
+
+def _has_comparative_intent(raw_query: str) -> bool:
+    import re
+    q_low = (raw_query or "").strip().lower()
+    if not q_low:
+        return False
+    if re.search(r"(?<![a-z])vs\.?(?![a-z])", q_low):
+        return True
+    return any(kw in q_low for kw in _COMPARATIVE_INTENT_KEYWORDS if kw != "vs")
+
+
+def _ascii_boundary_ok(text: str, idx: int, end_idx: int, name: str) -> bool:
+    """
+    Prevents matching an ASCII stock name inside a longer unrelated English word,
+    while allowing glued comparison syntax like 'HLBvs알테오젠', '알테오젠vsHLB',
+    '삼성전자vsLG전자', and '삼성SDIvsLG화학'.
+    """
+    import re
+    if re.match(r"^[A-Za-z0-9]", name) and idx > 0 and re.match(r"[A-Za-z0-9]", text[idx - 1]):
+        if not (idx >= 2 and text[idx - 2:idx].lower() == "vs"):
+            return False
+    if re.search(r"[A-Za-z0-9]$", name) and end_idx < len(text) and re.match(r"[A-Za-z0-9]", text[end_idx]):
+        if not (end_idx + 2 <= len(text) and text[end_idx:end_idx + 2].lower() == "vs"):
+            return False
+    return True
+
+
 def extract_all_stocks_from_query(raw_query: str) -> List[Dict[str, str]]:
     """
     Extracts all mentioned stocks (6-digit codes and stock names, including multi-stock queries
-    like 'HLB와 삼성전자 중 오후에 상승 가능성이 더 높은 종목은?') in order of appearance.
+    like 'HLB와 삼성전자 중 오후에 상승 가능성이 더 높은 종목은?', 'SK하고 테스 비교해줘',
+    '브이엠vs테스', '삼성전자vsLG에너지솔루션', 'SK 하이닉스 vs 삼성 전자') in order of appearance.
     """
     import re
 
@@ -2232,11 +2365,16 @@ def extract_all_stocks_from_query(raw_query: str) -> List[Dict[str, str]]:
         return []
 
     universe_pairs = _load_universe_pairs()
+    raw_aliases = _UNIVERSE_RAW_ALIASES_CACHE or []
     code_to_name = {code: name for code, name in universe_pairs}
-    name_to_pair = {name.lower(): (code, name) for code, name in universe_pairs}
+    universe_exact_names = {name.lower() for _, name in universe_pairs}
+    name_to_pair: Dict[str, tuple] = {name.lower(): (code, name) for code, name in universe_pairs}
+    for r_code, r_name in raw_aliases:
+        if r_name.lower() not in name_to_pair:
+            name_to_pair[r_name.lower()] = (r_code, code_to_name.get(r_code, r_name))
     for alias_k, alias_v in _STOCK_ALIASES.items():
         if alias_k.lower() not in name_to_pair:
-            name_to_pair[alias_k.lower()] = alias_v
+            name_to_pair[alias_k.lower()] = (alias_v[0], code_to_name.get(alias_v[0], alias_v[1]))
 
     matched_spans: List[tuple] = []  # (start, end, code, name, matched_by, matched_alias)
 
@@ -2254,48 +2392,162 @@ def extract_all_stocks_from_query(raw_query: str) -> List[Dict[str, str]]:
 
     q_lower = q.lower()
 
-    # 2. 3+ char stock names & aliases (longest first to prevent partial overlap)
-    search_pairs = list(universe_pairs) + [(v[0], k) for k, v in _STOCK_ALIASES.items()]
-    search_pairs.sort(key=lambda x: len(x[1]), reverse=True)
+    # 2. 3+ char stock names & aliases (longest first by compact length, checking exact then space-collapsed)
+    #    Sorting by compact length ensures 'SK하이닉스' (6) matches 'SK 하이닉스' BEFORE shorter alias '하이닉스' (4).
+    search_pairs = (
+        list(universe_pairs)
+        + list(raw_aliases)
+        + [(v[0], k) for k, v in _STOCK_ALIASES.items()]
+    )
+    search_pairs.sort(key=lambda x: (len(re.sub(r"\s+", "", x[1])), len(x[1])), reverse=True)
+
+    compact_chars: List[str] = []
+    compact_to_orig: List[int] = []
+    for orig_i, ch in enumerate(q):
+        if not ch.isspace():
+            compact_chars.append(ch.lower())
+            compact_to_orig.append(orig_i)
+    compact_q = "".join(compact_chars)
+
+    seen_exact = set()
+    seen_compact = set()
 
     for code, name in search_pairs:
-        if len(name) < 3:
-            continue
         n_low = name.lower()
-        start_pos = 0
-        while True:
-            idx = q_lower.find(n_low, start_pos)
-            if idx == -1:
-                break
-            end_idx = idx + len(n_low)
-            start_pos = idx + 1
-            if _overlaps(idx, end_idx):
-                continue
-            # If ASCII boundary, ensure not part of a longer English word
-            if re.match(r"^[A-Za-z0-9]", name) and idx > 0 and re.match(r"[A-Za-z0-9]", q[idx - 1]):
-                continue
-            if re.search(r"[A-Za-z0-9]$", name) and end_idx < len(q) and re.match(r"[A-Za-z0-9]", q[end_idx]):
-                continue
-            canon_name = code_to_name.get(code, _STOCK_ALIASES.get(name, (code, name))[1])
-            matched_spans.append((idx, end_idx, code, canon_name, "name", name))
-
-    # 3. Token-based matching for 2-char stock names (stripping Korean particles like 와/과/랑/은/는/이/가)
-    particles = ("에서", "으로", "이랑", "이나", "대비", "은", "는", "이", "가", "을", "를", "의", "에", "도", "만", "로", "과", "와", "랑", "나", "중")
-    for tok_m in re.finditer(r"[가-힣A-Za-z0-9&]+", q):
-        t_start, t_end = tok_m.start(), tok_m.end()
-        if _overlaps(t_start, t_end):
+        n_compact = re.sub(r"\s+", "", n_low)
+        if len(n_compact) < 3:
             continue
-        tok = tok_m.group(0)
-        candidates = [tok]
-        for p in particles:
-            if tok.endswith(p) and len(tok) > len(p):
-                candidates.append(tok[:-len(p)])
+
+        # 2a. Exact match in q_lower
+        if len(n_low) >= 3 and n_low not in seen_exact:
+            seen_exact.add(n_low)
+            start_pos = 0
+            while True:
+                idx = q_lower.find(n_low, start_pos)
+                if idx == -1:
+                    break
+                end_idx = idx + len(n_low)
+                start_pos = idx + 1
+                if _overlaps(idx, end_idx):
+                    continue
+                if not _ascii_boundary_ok(q, idx, end_idx, name):
+                    continue
+                canon_name = code_to_name.get(code, _STOCK_ALIASES.get(name, (code, name))[1])
+                matched_spans.append((idx, end_idx, code, canon_name, "name", name))
+
+        # 2b. Space-collapsed match (e.g., 'SK 하이닉스', '삼성 전자', 'LG 에너지솔루션', 'CJCGV')
+        if compact_q and n_compact not in seen_compact:
+            seen_compact.add(n_compact)
+            c_pos = 0
+            while True:
+                c_idx = compact_q.find(n_compact, c_pos)
+                if c_idx == -1:
+                    break
+                c_end = c_idx + len(n_compact)
+                c_pos = c_idx + 1
+                orig_s = compact_to_orig[c_idx]
+                orig_e = compact_to_orig[c_end - 1] + 1
+                if _overlaps(orig_s, orig_e):
+                    continue
+                if not _ascii_boundary_ok(q, orig_s, orig_e, name):
+                    continue
+                orig_slice = q[orig_s:orig_e]
+                # Guard against merging two separate standalone universe stocks separated by whitespace
+                if any(ch.isspace() for ch in orig_slice):
+                    ws_parts = [p.strip().lower() for p in orig_slice.split() if p.strip()]
+                    if len(ws_parts) >= 2 and all(p in universe_exact_names for p in ws_parts):
+                        continue
+                canon_name = code_to_name.get(code, _STOCK_ALIASES.get(name, (code, name))[1])
+                matched_spans.append((orig_s, orig_e, code, canon_name, "name", name))
+
+    # 3. Unmatched gap scanning for 2-char stock names & glued comparative tokens
+    #    Handles 'SK하고 테스', '테스중에', 'SK보다', '브이엠vs테스', '테스랑브이엠', 'SK와테스', etc.
+    trailing_particles = (
+        "중에서", "보다는", "보다도", "하고는", "이랑은", "에서는", "으로는", "대비해",
+        "하고", "이랑", "보다", "중에", "에서", "으로", "이나", "대비", "둘중", "까지", "부터", "처럼",
+        "은", "는", "이", "가", "을", "를", "의", "에", "도", "만", "로", "과", "와", "랑", "나", "중", "및", "대",
+    )
+
+    def _resolve_token_candidate(raw_tok: str) -> Optional[tuple]:
+        """Resolves a token (with iterative Korean particle stripping) to (code, canon_name, matched_cand)."""
+        if not raw_tok:
+            return None
+        candidates = [raw_tok]
+        queue = [raw_tok]
+        for _ in range(2):
+            next_q = []
+            for cur_t in queue:
+                for p in trailing_particles:
+                    if cur_t.endswith(p) and len(cur_t) > len(p):
+                        stripped = cur_t[:-len(p)]
+                        if stripped not in candidates:
+                            candidates.append(stripped)
+                            next_q.append(stripped)
+            queue = next_q
+            if not queue:
+                break
+
         for cand in candidates:
             cand_low = cand.lower()
-            if cand not in _QUESTION_STOPWORDS and cand_low in name_to_pair:
+            if cand not in _QUESTION_STOPWORDS and cand_low not in _QUESTION_STOPWORDS and cand_low in name_to_pair:
                 c_str, n_str = name_to_pair[cand_low]
-                matched_spans.append((t_start, t_start + len(cand), c_str, n_str, "name", cand))
-                break
+                return (c_str, n_str, cand)
+        return None
+
+    # Build unmatched gap segments outside matched_spans
+    matched_spans.sort(key=lambda x: x[0])
+    gaps: List[tuple] = []
+    cursor = 0
+    for ms, me, _, _, _, _ in matched_spans:
+        if ms > cursor:
+            gaps.append((cursor, ms))
+        cursor = max(cursor, me)
+    if cursor < len(q):
+        gaps.append((cursor, len(q)))
+
+    glued_conn_re = re.compile(r"(하고|이랑|보다|대비|랑|와|과)")
+
+    for g_start, g_end in gaps:
+        seg = q[g_start:g_end]
+        for chunk_m in re.finditer(r"[가-힣A-Za-z0-9&\-]+", seg):
+            ch_start = g_start + chunk_m.start()
+            chunk = chunk_m.group(0)
+            # Split chunk on case-insensitive 'vs' while keeping exact offsets
+            sub_cursor = 0
+            sub_tokens: List[tuple] = []
+            for vs_m in re.finditer(r"vs", chunk, flags=re.IGNORECASE):
+                if vs_m.start() > sub_cursor:
+                    sub_tokens.append((ch_start + sub_cursor, chunk[sub_cursor:vs_m.start()]))
+                sub_cursor = vs_m.end()
+            if sub_cursor < len(chunk):
+                sub_tokens.append((ch_start + sub_cursor, chunk[sub_cursor:]))
+
+            for t_start, tok in sub_tokens:
+                if not tok:
+                    continue
+                t_end = t_start + len(tok)
+                if _overlaps(t_start, t_end):
+                    continue
+                hit = _resolve_token_candidate(tok)
+                if hit:
+                    c_str, n_str, m_cand = hit
+                    matched_spans.append((t_start, t_start + len(m_cand), c_str, n_str, "name", m_cand))
+                    continue
+                # Try glued two-stock token like 'SK와테스중에', '기아랑테스', '두산하고한화'
+                for cm in glued_conn_re.finditer(tok):
+                    left_tok = tok[:cm.start()]
+                    right_tok = tok[cm.end():]
+                    if len(left_tok) < 2 or len(right_tok) < 2:
+                        continue
+                    left_hit = _resolve_token_candidate(left_tok)
+                    right_hit = _resolve_token_candidate(right_tok)
+                    if left_hit and right_hit:
+                        lc, ln, lcand = left_hit
+                        rc, rn, rcand = right_hit
+                        matched_spans.append((t_start, t_start + len(lcand), lc, ln, "name", lcand))
+                        r_abs = t_start + cm.end()
+                        matched_spans.append((r_abs, r_abs + len(rcand), rc, rn, "name", rcand))
+                        break
 
     matched_spans.sort(key=lambda x: x[0])
     results: List[Dict[str, Any]] = []
@@ -2319,7 +2571,8 @@ def extract_all_stocks_from_query(raw_query: str) -> List[Dict[str, str]]:
 def extract_stock_and_question_from_query(
     raw_query: str,
     current_code: str = "005930",
-    fallback_top_code: Optional[str] = None
+    fallback_top_code: Optional[str] = None,
+    has_active_stock: bool = False,
 ) -> Dict[str, Any]:
     """
     Parses a user's question-first input (single-stock, multi-stock comparative, or market-wide recommendation)
@@ -2386,7 +2639,32 @@ def extract_stock_and_question_from_query(
                 if alias_v[0] == m_code_str and alias_k in rem:
                     rem = rem.replace(alias_k, "", 1).strip()
 
-        rem = re.sub(r"^(은|는|이|가|을|를|의|에|에서|도|만|로|으로)(?=\s|$|\?)", "", rem).strip(" ?.,!·-")
+        rem = re.sub(r"^(이랑|하고|보다|대비|에서|으로|은|는|이|가|을|를|의|에|도|만|로|와|과|랑)(?=\s|$|\?)", "", rem).strip(" ?.,!·-")
+
+        # Case 2.5: Implicit 2-stock comparison against currently active stock
+        # (e.g., while viewing 엑시콘, user asks "네오셈이랑 비교해줘" or "네오셈보다 나아?")
+        if has_active_stock and m_code_str != default_code and _has_comparative_intent(q):
+            rem_tokens = re.findall(r"[가-힣A-Za-z0-9]+", rem)
+            has_other_unrec_entity = False
+            for rt in rem_tokens:
+                rt_low = rt.lower()
+                rt_base = re.sub(r"(이랑|하고|보다|대비|에서|으로|은|는|이|가|을|를|의|에|도|만|로|와|과|랑)$", "", rt_low)
+                if len(rt_base) >= 2 and rt_base not in _QUESTION_STOPWORDS and rt_base not in _COMPARATIVE_NON_COMPANY_WORDS and rt_low not in _COMPARATIVE_NON_COMPANY_WORDS:
+                    # If an unrecognized non-stopword precedes a comparative connector, it may be an unknown 2nd company
+                    if re.search(rf"{re.escape(rt_base)}(이랑|하고|와|과|랑|\s*vs)", q, flags=re.IGNORECASE):
+                        has_other_unrec_entity = True
+                        break
+            if not has_other_unrec_entity:
+                return {
+                    "code": default_code,
+                    "codes": [default_code, m_code_str],
+                    "stocks": [{"code": default_code, "name": default_code}, m_item],
+                    "question": q,
+                    "matched_by": "multi",
+                    "is_stock_only": False,
+                    "is_comparative": True,
+                    "is_market_macro": False,
+                }
 
         if len(rem) >= 2:
             return {
