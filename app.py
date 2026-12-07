@@ -7520,7 +7520,18 @@ def render_btc_regime_tab():
     latest_trend = latest_row["trend_ratio"]
 
     # 2. Current Market Regime Announcement Card
-    if latest_regime == 1:
+    is_vol_spike_false_bull = (latest_regime == 1 and latest_trend <= -0.10 and latest_vol >= 0.55)
+    if is_vol_spike_false_bull:
+        regime_title = "급락 고변동성 주의 (HMM 변동성 착시 - 분할 매집·현금 방어 병행)"
+        regime_desc = (
+            f"원시 HMM은 고변동성({latest_vol * 100:.1f}%)으로 Bull 클러스터를 감지했으나, 현재가가 200일선 대비 {latest_trend * 100:+.1f}% 하회한 급락 구간입니다. "
+            "추세 상승 전환으로 오해한 일괄 매수를 피하고, 200일선 회복·안착 전까지 현금 비중을 유지한 분할 대응을 권장합니다."
+        )
+        card_bg = "#FFFBEB"
+        card_border = "#FCD34D"
+        badge_bg = "#D97706"
+        badge_text = "VOLATILITY WARNING (고변동성 주의)"
+    elif latest_regime == 1:
         regime_title = "상승 국면 (Bull Regime) - 롱(Long 100%) 포지션 권장"
         regime_desc = "30일 실현 변동성 및 200일 장기 추세 괴리율 기준 강세장이 전개 중입니다. 상승 탄력에 편승하여 비트코인 롱 포지션을 유지합니다."
         card_bg = "#F0FDF4"
@@ -7688,6 +7699,114 @@ def render_btc_regime_tab():
         st.caption(
             "알림: 상단 결과값은 고정된 상수가 아니며, 새로운 시세가 유입되거나 '최신 데이터 갱신' 실행 시 최신 종가, 200일선, HMM 레짐 상태에 따라 자동으로 재계산됩니다."
         )
+
+    st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
+
+    # 4-B. Bitcoin Top-Tier Analyst Q&A Console
+    from src.core.btc_analyst import build_btc_analyst_context, generate_btc_expert_answer
+
+    btc_ctx = build_btc_analyst_context(eval_df, metrics, proj)
+    if "btc_qa_hist" not in st.session_state:
+        st.session_state["btc_qa_hist"] = []
+    if "btc_qa_active_q" not in st.session_state:
+        st.session_state["btc_qa_active_q"] = ""
+    if "btc_qa_active_ans" not in st.session_state:
+        st.session_state["btc_qa_active_ans"] = ""
+    if refresh_clicked:
+        st.session_state["btc_qa_active_q"] = ""
+        st.session_state["btc_qa_active_ans"] = ""
+
+    with st.container(border=True):
+        bqa_h1, bqa_h2 = st.columns([4.8, 1.2], gap="small")
+        with bqa_h1:
+            st.markdown(
+                '<div style="font-size:0.95rem; font-weight:800; color:#0F172A; line-height:1.3;">'
+                '[비트코인 탑티어 애널리스트 Q&A]'
+                '</div>'
+                f'<div style="font-size:0.75rem; color:#64748B; margin-top:2px; line-height:1.35;">'
+                f'실시간 BTC-USD (${btc_ctx["current_price"]:,.0f} · 약 {btc_ctx["current_price_krw"]/10000:,.0f}만원) · 4년 반감기 사이클 · 200주선 · Mayer {btc_ctx["mayer_multiple"]:.2f}x · HMM 변동성 필터 연동'
+                '</div>',
+                unsafe_allow_html=True
+            )
+        with bqa_h2:
+            if st.button("질의 초기화", key="btn_reset_btc_qa", use_container_width=True):
+                st.session_state["btc_qa_hist"] = []
+                st.session_state["btc_qa_active_q"] = ""
+                st.session_state["btc_qa_active_ans"] = ""
+                st.rerun()
+
+        btc_quick_items = [
+            ("지금 바닥? 진입 타점", "비트코인 분석 결과에 따르면 지금 바닥이라고 보고 진입해도 될까요?"),
+            ("적정 분할 매수가", "비트코인 분할 매수 적정 진입 가격대와 비중 전략을 달러와 원화로 알려줘."),
+            ("HMM 신호·변동성 검증", "현재 HMM 레짐(Bull/Bear)과 30일 변동성·200일선 괴리 신호가 신뢰할 만한지 검증해줘."),
+            ("차기 사이클 목표가", "제5차 반감기 차기 사이클 예상 목표가와 상승장 시작·정점 시점을 분석해줘."),
+        ]
+        bq_cols = st.columns(4, gap="small")
+        selected_btc_q = None
+        for bq_idx, (bq_lbl, bq_prompt) in enumerate(btc_quick_items):
+            with bq_cols[bq_idx]:
+                if st.button(bq_lbl, key=f"btn_btc_quick_{bq_idx}", use_container_width=True):
+                    selected_btc_q = bq_prompt
+
+        with st.form(key="btc_qa_custom_form", clear_on_submit=True, border=False):
+            bf_c1, bf_c2 = st.columns([4.6, 1.0], gap="small")
+            with bf_c1:
+                btc_user_q = st.text_input(
+                    "비트코인 질문 입력",
+                    placeholder="비트코인에 대해 질문하세요 (예: 지금 바닥인가요? 얼마에 분할 매수하면 좋을까요? 10만달러 가능할까?)",
+                    label_visibility="collapsed",
+                    key="input_btc_qa_custom"
+                )
+            with bf_c2:
+                btc_q_submitted = st.form_submit_button("질문 전송", type="primary", use_container_width=True)
+
+        eff_btc_q = None
+        if selected_btc_q:
+            eff_btc_q = selected_btc_q
+        elif btc_q_submitted:
+            cleaned_btc_q = (btc_user_q or "").strip()
+            if cleaned_btc_q:
+                eff_btc_q = cleaned_btc_q
+            else:
+                st.warning("질문 내용을 입력해 주세요.")
+
+        if eff_btc_q:
+            with st.spinner("비트코인 탑티어 수석 애널리스트가 실시간 시황·사이클·HMM 데이터를 종합 분석 중입니다..."):
+                try:
+                    btc_ans = generate_btc_expert_answer(
+                        btc_ctx,
+                        eff_btc_q,
+                        chat_history=st.session_state["btc_qa_hist"],
+                    )
+                except Exception as _btc_qa_err:
+                    btc_ans = f"비트코인 분석 답변 생성 중 오류가 발생했습니다: {_btc_qa_err}"
+            st.session_state["btc_qa_active_q"] = eff_btc_q
+            st.session_state["btc_qa_active_ans"] = btc_ans
+            st.session_state["btc_qa_hist"].append({"q": eff_btc_q, "ans": btc_ans})
+            st.rerun()
+
+        if st.session_state.get("btc_qa_active_ans"):
+            st.markdown(
+                f"<div style='font-size:0.85rem; font-weight:700; color:#1E293B; background:#F8FAFC; padding:6px 12px; border-radius:6px; border:1px solid #CBD5E1; margin:4px 0 8px 0;'>"
+                f"질문: <span style='color:#0284C7;'>[BTC-USD] {st.session_state['btc_qa_active_q']}</span>"
+                f"</div>",
+                unsafe_allow_html=True
+            )
+            st.markdown(
+                f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(st.session_state['btc_qa_active_ans'])}\n\n</div>",
+                unsafe_allow_html=True
+            )
+
+        if len(st.session_state.get("btc_qa_hist", [])) > 1:
+            with st.expander(f"이전 비트코인 질문 기록 ({len(st.session_state['btc_qa_hist']) - 1}건)", expanded=False):
+                for h_idx, h in enumerate(reversed(st.session_state["btc_qa_hist"][:-1])):
+                    st.markdown(f"**[질문] {h['q']}**")
+                    st.markdown(
+                        f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(h['ans'])}\n\n</div>",
+                        unsafe_allow_html=True
+                    )
+                    if h_idx < len(st.session_state["btc_qa_hist"]) - 2:
+                        st.divider()
 
     st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
 
