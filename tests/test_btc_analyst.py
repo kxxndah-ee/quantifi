@@ -100,6 +100,37 @@ class TestBitcoinTopTierAnalyst(unittest.TestCase):
         self.assertIn("[비트코인 탑티어 애널리스트 Q&A]", content)
         self.assertIn("from src.core.btc_analyst import build_btc_analyst_context, generate_btc_expert_answer", content)
         self.assertIn("btc_qa_custom_form", content)
+        self.assertIn('key="pc_btc_top_split"', content)
+        self.assertIn('key="pc_btc_left_pane"', content)
+        self.assertIn('key="pc_btc_qa_pane"', content)
+        self.assertIn("padding-bottom:10px; margin-bottom:2px;", content)
+
+    def test_incremental_btc_fetch_only_requests_recent_delta(self):
+        from unittest.mock import patch
+        from src.backtest.btc_regime import DataPipeline
+
+        dates = pd.date_range("2024-01-01", periods=600, freq="D")
+        cached_df = pd.DataFrame({"price": 50000.0, "volume": 1e9}, index=dates)
+        new_dates = pd.date_range(dates[-1] - pd.Timedelta(days=2), periods=6, freq="D")
+        delta_df = pd.DataFrame({"price": 52000.0, "volume": 2e9}, index=new_dates)
+
+        captured_starts = []
+
+        def fake_download(ticker, start_date):
+            captured_starts.append(start_date)
+            return delta_df
+
+        with patch("src.backtest.btc_regime.os.path.exists", return_value=True), \
+             patch("src.backtest.btc_regime.pd.read_parquet", return_value=cached_df), \
+             patch.object(DataPipeline, "_download_btc_range", side_effect=fake_download), \
+             patch("pandas.DataFrame.to_parquet"):
+            merged = DataPipeline.fetch_btc_data("BTC-USD", start_date="2014-01-01", force_online=True)
+
+        self.assertEqual(len(captured_starts), 1)
+        expected_delta_start = (dates[-1] - pd.Timedelta(days=5)).strftime("%Y-%m-%d")
+        self.assertEqual(captured_starts[0], expected_delta_start)
+        self.assertEqual(len(merged), 603)
+        self.assertEqual(float(merged.iloc[-1]["price"]), 52000.0)
 
 
 if __name__ == "__main__":

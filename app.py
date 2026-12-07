@@ -1613,6 +1613,87 @@ st.markdown("""
             font-size: 0.82rem !important;
             line-height: 1.5 !important;
         }
+
+        /* PC 전용 비트코인 탭 상단 1:1 좌우 분할 (좌: 레짐/지표/사이클 | 우: 비트코인 Q&A) + 하단 전체폭 */
+        .st-key-pc_btc_top_split,
+        .st-key-pc_btc_left_pane,
+        .st-key-pc_btc_qa_pane {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            box-sizing: border-box !important;
+        }
+        .st-key-pc_btc_top_split {
+            border-bottom: 1px solid #CBD5E1 !important;
+            padding-bottom: 14px !important;
+            margin-bottom: 14px !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_btc_left_pane):has(.st-key-pc_btc_qa_pane) {
+            display: flex !important;
+            flex-direction: row !important;
+            align-items: stretch !important;
+            gap: 16px !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_btc_left_pane):has(.st-key-pc_btc_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_btc_left_pane),
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_btc_left_pane):has(.st-key-pc_btc_qa_pane) > div[data-testid="column"]:has(.st-key-pc_btc_left_pane) {
+            flex: 1 1 0% !important;
+            align-self: stretch !important;
+            min-width: 0 !important;
+            max-width: calc(50% - 8px) !important;
+            width: calc(50% - 8px) !important;
+            box-sizing: border-box !important;
+            padding-right: 2px !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_btc_left_pane):has(.st-key-pc_btc_qa_pane) > div[data-testid="stColumn"]:has(.st-key-pc_btc_qa_pane),
+        div[data-testid="stHorizontalBlock"]:has(.st-key-pc_btc_left_pane):has(.st-key-pc_btc_qa_pane) > div[data-testid="column"]:has(.st-key-pc_btc_qa_pane) {
+            flex: 1 1 0% !important;
+            align-self: stretch !important;
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: flex-start !important;
+            min-width: 0 !important;
+            max-width: calc(50% - 8px) !important;
+            width: calc(50% - 8px) !important;
+            box-sizing: border-box !important;
+            border-left: 1px solid #CBD5E1 !important;
+            padding-left: 16px !important;
+        }
+        .st-key-pc_btc_left_pane div[data-testid="stMetricValue"] {
+            font-size: 1.12rem !important;
+            line-height: 1.25 !important;
+        }
+        .st-key-pc_btc_left_pane div[data-testid="stMetricLabel"] p {
+            font-size: 0.72rem !important;
+            line-height: 1.25 !important;
+            white-space: normal !important;
+            word-break: keep-all !important;
+        }
+        .st-key-pc_btc_left_pane div[data-testid="stMetricDelta"] {
+            font-size: 0.70rem !important;
+        }
+        .st-key-pc_btc_qa_pane div.stButton button p,
+        .st-key-pc_btc_qa_pane div[data-testid="stFormSubmitButton"] button p {
+            font-size: 0.76rem !important;
+            white-space: nowrap !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+        }
+        .st-key-pc_btc_qa_pane .quant-qa-body-wrap {
+            max-width: 100% !important;
+            overflow-wrap: break-word !important;
+            word-break: keep-all !important;
+        }
+        .st-key-pc_btc_qa_pane .quant-qa-body-wrap table {
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            overflow-x: auto !important;
+            border-collapse: collapse !important;
+            font-size: 0.76rem !important;
+        }
         .st-key-pc_split_qa_pane [role="tablist"] {
             gap: 4px !important;
         }
@@ -7461,250 +7542,266 @@ with tab4:
 
 
 
-def render_btc_regime_tab():
+def render_btc_regime_tab(mobile_view: Optional[bool] = None):
     from src.backtest.btc_regime import run_or_load_btc_regime_analysis, Visualizer, CycleProjectionEngine
-
-    # 1. Header Banner
-    h_c1, h_c2 = st.columns([3.5, 1.5], vertical_alignment="center")
-    with h_c1:
-        st.markdown(
-            '<div style="display:flex; flex-direction:column; justify-content:center; min-height:46px;">'
-            '<div class="office-heading" style="font-size:1.10rem; font-weight:800; color:#0F172A; margin:0; line-height:1.3;">'
-            '[비트코인 거시 시장 레짐 분류기 & 워크포워드 검증 엔진]'
-            '</div>'
-            '<div style="font-size:0.78rem; color:#64748B; margin-top:3px; line-height:1.3;">'
-            'Gaussian HMM (2-State: Bull vs Bear) 은닉 마르코프 모델 기반 국면 분류 및 10년 OOS 전진 분석'
-            '</div>'
-            '</div>',
-            unsafe_allow_html=True
-        )
-    with h_c2:
-        refresh_clicked = st.button("최신 데이터 갱신 및 재검증", key="btn_refresh_btc_regime", use_container_width=True)
-
-    status_ph = st.empty()
-
-    if refresh_clicked:
-        def _prog_cb(pct, msg):
-            p_val = int(pct * 100)
-            status_ph.markdown(
-                f'''
-                <div style="width:100%; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; padding:6px 12px; margin-bottom:8px; box-sizing:border-box;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                        <span style="font-size:0.78rem; font-weight:700; color:#1E293B;">비트코인 모델 재학습 및 전진 검증 진행 중</span>
-                        <span style="font-size:0.78rem; font-weight:800; color:#0284C7;">{p_val}%</span>
-                    </div>
-                    <div style="width:100%; height:6px; background:#E2E8F0; border-radius:3px; overflow:hidden;">
-                        <div style="width:{p_val}%; height:100%; background:#0284C7; transition:width 0.25s ease;"></div>
-                    </div>
-                    <div style="font-size:0.70rem; color:#64748B; margin-top:3px;">{msg}</div>
-                </div>
-                ''',
-                unsafe_allow_html=True
-            )
-        metrics, eval_df = run_or_load_btc_regime_analysis(force_refresh=True, progress_callback=_prog_cb)
-        status_ph.empty()
-        st.toast("비트코인 최신 데이터 갱신 및 워크포워드 재검증이 완료되었습니다!")
-    else:
-        metrics, eval_df = run_or_load_btc_regime_analysis(force_refresh=False)
-
-    if eval_df.empty:
-        st.warning("비트코인 분석 데이터를 불러올 수 없습니다. '최신 데이터 갱신'을 눌러주세요.")
-        return
-
-    latest_row = eval_df.iloc[-1]
-    latest_date_str = eval_df.index[-1].strftime("%Y-%m-%d")
-    latest_price = latest_row["price"]
-    latest_regime = int(latest_row["regime"])
-    latest_log_ret = latest_row["log_ret"]
-    latest_vol = latest_row["realized_vol"]
-    latest_trend = latest_row["trend_ratio"]
-
-    # 2. Current Market Regime Announcement Card
-    is_vol_spike_false_bull = (latest_regime == 1 and latest_trend <= -0.10 and latest_vol >= 0.55)
-    if is_vol_spike_false_bull:
-        regime_title = "급락 고변동성 주의 (HMM 변동성 착시 - 분할 매집·현금 방어 병행)"
-        regime_desc = (
-            f"원시 HMM은 고변동성({latest_vol * 100:.1f}%)으로 Bull 클러스터를 감지했으나, 현재가가 200일선 대비 {latest_trend * 100:+.1f}% 하회한 급락 구간입니다. "
-            "추세 상승 전환으로 오해한 일괄 매수를 피하고, 200일선 회복·안착 전까지 현금 비중을 유지한 분할 대응을 권장합니다."
-        )
-        card_bg = "#FFFBEB"
-        card_border = "#FCD34D"
-        badge_bg = "#D97706"
-        badge_text = "VOLATILITY WARNING (고변동성 주의)"
-    elif latest_regime == 1:
-        regime_title = "상승 국면 (Bull Regime) - 롱(Long 100%) 포지션 권장"
-        regime_desc = "30일 실현 변동성 및 200일 장기 추세 괴리율 기준 강세장이 전개 중입니다. 상승 탄력에 편승하여 비트코인 롱 포지션을 유지합니다."
-        card_bg = "#F0FDF4"
-        card_border = "#86EFAC"
-        badge_bg = "#16A34A"
-        badge_text = "BULL REGIME (상승장)"
-    else:
-        regime_title = "하락/조정 국면 (Bear Regime) - 현금(Cash 0%) 방어 권장"
-        regime_desc = "200일선 하회 또는 변동성 급증으로 인한 하락 국면이 지속 중입니다. 자본 보존을 위해 무리한 매수를 지양하고 현금 비중 100%를 유지합니다."
-        card_bg = "#FEF2F2"
-        card_border = "#FCA5A5"
-        badge_bg = "#DC2626"
-        badge_text = "BEAR REGIME (하락장/위험구간)"
-
-    st.markdown(
-        f'''
-        <div style="background:{card_bg}; border:1px solid {card_border}; border-radius:8px; padding:12px 16px; margin:6px 0 14px 0;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                    <span style="background:{badge_bg}; color:#FFFFFF; font-weight:800; font-size:0.75rem; padding:3px 9px; border-radius:4px; letter-spacing:-0.2px;">
-                        {badge_text}
-                    </span>
-                    <span style="font-size:0.92rem; font-weight:700; color:#0F172A;">
-                        {regime_title}
-                    </span>
-                </div>
-                <span style="font-size:0.75rem; color:#64748B;">
-                    기준일자: {latest_date_str} (일봉 종가 기준)
-                </span>
-            </div>
-            <div style="font-size:0.78rem; color:#475569; margin-top:6px; line-height:1.4;">
-                {regime_desc}
-            </div>
-        </div>
-        ''',
-        unsafe_allow_html=True
-    )
-
-    # 3. Macro Feature & Price Metrics
-    f_c1, f_c2, f_c3, f_c4 = st.columns(4)
-    with f_c1:
-        st.metric(
-            label="비트코인 현재가 (BTC-USD)",
-            value=f"${latest_price:,.2f}",
-            delta=f"{latest_log_ret * 100:+.2f}% (1D)",
-            help="야후 파이낸스 / FDR 기준 실시간 일봉 종가"
-        )
-    with f_c2:
-        st.metric(
-            label="30일 실현 변동성 (연율화)",
-            value=f"{latest_vol * 100:.1f}%",
-            delta="HMM 상태 전이 팩터 1",
-            delta_color="off",
-            help="최근 30일 일일 로그 수익률의 표준편차에 sqrt(365)를 곱한 연율화 변동성"
-        )
-    with f_c3:
-        st.metric(
-            label="200일 장기 추세 괴리율",
-            value=f"{latest_trend * 100:+.1f}%",
-            delta=f"Mayer Multiple {(1.0 + latest_trend):.2f}x",
-            help="(현재가 - 200일 이동평균) / 200일 이동평균 (Mayer Multiple proxy)"
-        )
-    with f_c4:
-        total_days = len(eval_df)
-        st.metric(
-            label="OOS 실전 검증 기간",
-            value=f"{total_days:,}일",
-            delta=f"{eval_df.index[0].strftime('%Y.%m')} ~ {eval_df.index[-1].strftime('%Y.%m')}",
-            delta_color="off",
-            help="초기 3년 학습 후 주간 단위로 미래를 예측한 순수 아웃오브샘플(OOS) 검증 구간"
-        )
-
-    # 4. Dynamic Cycle & Top/Bottom Projection Dashboard (시황 연동 실시간 산출)
-    proj = CycleProjectionEngine.calculate(eval_df)
-
-    with st.container(border=True):
-        header_html = (
-            '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; border-bottom:1px solid #E2E8F0; padding-bottom:8px;">'
-            '<div>'
-            '<div style="font-size:0.95rem; font-weight:800; color:#0F172A; line-height:1.3;">'
-            '[동적 거시 사이클 및 고점/저점 예측 분석 (시황 연동 실시간 산출)]'
-            '</div>'
-            '<div style="font-size:0.75rem; color:#64748B; margin-top:3px; line-height:1.3;">'
-            '4년 반감기 주기론, Mayer Multiple 밸류에이션, 200주 이동평균선(200W SMA) 및 HMM 상태를 결합하여 현재 시황에 따라 자동 산출됩니다.'
-            '</div>'
-            '</div>'
-            f'<div style="font-size:0.72rem; color:#475569; background:#FFFFFF; border:1px solid #CBD5E1; padding:4px 10px; border-radius:4px; font-weight:600; white-space:nowrap;">'
-            f'데이터 기준: {proj["current_date"]} | 직전 ATH: ${proj["ath_price"]:,.0f} ({proj["days_since_ath"]}일 경과)'
-            '</div>'
-            '</div>'
-        )
-        st.markdown(header_html, unsafe_allow_html=True)
-
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            card1_html = (
-                '<div style="background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; padding:12px 14px; min-height:245px; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;">'
-                '<div>'
-                '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:6px;">'
-                '<span style="font-size:0.85rem; font-weight:700; color:#0F172A;">1. 가장 낮을 시점 (바닥 분석)</span>'
-                f'<span style="background:{proj["bottom_badge_color"]}; color:#FFFFFF; font-size:0.70rem; font-weight:700; padding:2px 7px; border-radius:3px; white-space:nowrap;">'
-                f'{proj["bottom_badge"]}'
-                '</span>'
-                '</div>'
-                f'<div style="font-size:0.76rem; color:#475569; line-height:1.45; margin-bottom:10px;">{proj["bottom_desc"]}</div>'
-                '</div>'
-                '<div style="background:#F1F5F9; border-radius:4px; padding:8px 10px; font-size:0.73rem; color:#334155; line-height:1.55;">'
-                f'<div>- <b>통계적 바닥 창구:</b> {proj["bottom_window_start"]} ~ {proj["bottom_window_end"]}</div>'
-                f'<div>- <b>역사적 평균 바닥일:</b> {proj["bottom_window_avg"]} (고점 후 384일)</div>'
-                f'<div>- <b>200주선 바닥 지지:</b> ${proj["sma_200w"]:,.0f}</div>'
-                f'<div>- <b>Mayer 바닥 밴드:</b> ${proj["mayer_band_low"]:,.0f} ~ ${proj["mayer_band_high"]:,.0f}</div>'
-                '</div>'
-                '</div>'
-            )
-            st.markdown(card1_html, unsafe_allow_html=True)
-
-        with c2:
-            card2_html = (
-                '<div style="background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; padding:12px 14px; min-height:245px; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;">'
-                '<div>'
-                '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:6px;">'
-                '<span style="font-size:0.85rem; font-weight:700; color:#0F172A;">2. 상승기 진입 시점 (상승 시작)</span>'
-                f'<span style="background:{proj["stage1_badge_color"]}; color:#FFFFFF; font-size:0.70rem; font-weight:700; padding:2px 7px; border-radius:3px; white-space:nowrap;">'
-                f'{proj["stage1_badge"]}'
-                '</span>'
-                '</div>'
-                f'<div style="font-size:0.76rem; color:#475569; line-height:1.45; margin-bottom:10px;">{proj["parabolic_desc"]}</div>'
-                '</div>'
-                '<div style="background:#F1F5F9; border-radius:4px; padding:8px 10px; font-size:0.73rem; color:#334155; line-height:1.55;">'
-                f'<div>- <b>1단계 점진적 축적기:</b> {proj["stage1_date_str"]}</div>'
-                f'<div>- <b>제5차 반감기 예정:</b> {proj["next_halving"]} (추정)</div>'
-                f'<div>- <b>2단계 본격 폭등 랠리:</b> {proj["parabolic_start_avg"]} 전후</div>'
-                f'<div>- <b>대세 상승 창구:</b> {proj["parabolic_start_min"]} ~ {proj["parabolic_start_max"]}</div>'
-                '</div>'
-                '</div>'
-            )
-            st.markdown(card2_html, unsafe_allow_html=True)
-
-        with c3:
-            card3_html = (
-                '<div style="background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; padding:12px 14px; min-height:245px; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;">'
-                '<div>'
-                '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:6px;">'
-                '<span style="font-size:0.85rem; font-weight:700; color:#0F172A;">3. 상승 지속 및 최종 정점</span>'
-                '<span style="background:#7C3AED; color:#FFFFFF; font-size:0.70rem; font-weight:700; padding:2px 7px; border-radius:3px; white-space:nowrap;">'
-                '정점 도달 예측'
-                '</span>'
-                '</div>'
-                '<div style="font-size:0.76rem; color:#475569; line-height:1.45; margin-bottom:10px;">'
-                '역대 2~4차 사이클의 반감기 후 최고점 도달 일수(525일, 548일, 534일)는 평균 536일(약 17.5~18개월)에 정밀하게 수렴합니다.'
-                '</div>'
-                '</div>'
-                '<div style="background:#F1F5F9; border-radius:4px; padding:8px 10px; font-size:0.73rem; color:#334155; line-height:1.55;">'
-                f'<div>- <b>예상 정점 윈도우:</b> {proj["peak_window_min"]} ~ {proj["peak_window_max"]}</div>'
-                f'<div>- <b>평균 정점 예상일:</b> {proj["peak_window_avg"]} (2029년 4분기)</div>'
-                f'<div>- <b>본격 폭등 지속 기간:</b> {proj["parabolic_duration_months"]}개월 (전체 {proj["total_cycle_duration_months"]}개월)</div>'
-                f'<div>- <b>목표가 밴드:</b> ${proj["target_conservative"]:,.0f} ~ ${proj["target_optimistic"]:,.0f} (중립 ${proj["target_median"]:,.0f})</div>'
-                '</div>'
-                '</div>'
-            )
-            st.markdown(card3_html, unsafe_allow_html=True)
-
-    with st.expander("[역대 4개 사이클 vs 현재 사이클 벤치마크 비교 분석표]", expanded=False):
-        st.dataframe(proj["comparison_df"], use_container_width=True)
-        st.caption(
-            "알림: 상단 결과값은 고정된 상수가 아니며, 새로운 시세가 유입되거나 '최신 데이터 갱신' 실행 시 최신 종가, 200일선, HMM 레짐 상태에 따라 자동으로 재계산됩니다."
-        )
-
-    st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
-
-    # 4-B. Bitcoin Top-Tier Analyst Q&A Console
     from src.core.btc_analyst import build_btc_analyst_context, generate_btc_expert_answer
 
+    _is_mobile_btc = is_mobile_client if mobile_view is None else bool(mobile_view)
+
+    # PC ONLY: Top 1:1 split (Left: Regime/Metrics/Cycle | Right: Bitcoin Q&A) + Bottom full-width (OOS/Chart/Expanders)
+    # Mobile: Vertical single-column layout strictly preserved
+    if not _is_mobile_btc:
+        _btc_top_split = st.container(key="pc_btc_top_split")
+        _btc_col_l, _btc_col_r = _btc_top_split.columns([1, 1], gap="medium")
+        _btc_left_ctx = _btc_col_l.container(key="pc_btc_left_pane")
+        _btc_qa_ctx = _btc_col_r.container(key="pc_btc_qa_pane")
+    else:
+        _btc_left_ctx = st.container()
+        _btc_qa_ctx = None
+
+    with _btc_left_ctx:
+        # 1. Header Banner (extra bottom spacing so subtitle never touches Regime Card border)
+        h_c1, h_c2 = st.columns([3.2, 1.8] if not _is_mobile_btc else [3.5, 1.5], vertical_alignment="center")
+        with h_c1:
+            st.markdown(
+                '<div style="display:flex; flex-direction:column; justify-content:center; min-height:46px; padding-bottom:10px; margin-bottom:2px;">'
+                '<div class="office-heading" style="font-size:1.06rem; font-weight:800; color:#0F172A; margin:0; line-height:1.35;">'
+                '[비트코인 거시 시장 레짐 분류기 & 워크포워드 검증 엔진]'
+                '</div>'
+                '<div style="font-size:0.77rem; color:#64748B; margin-top:4px; line-height:1.4; word-break:keep-all;">'
+                'Gaussian HMM (2-State: Bull vs Bear) 은닉 마르코프 모델 기반 국면 분류 및 10년 OOS 전진 분석'
+                '</div>'
+                '</div>',
+                unsafe_allow_html=True
+            )
+        with h_c2:
+            refresh_clicked = st.button("최신 데이터 갱신 및 재검증", key="btn_refresh_btc_regime", use_container_width=True)
+
+        status_ph = st.empty()
+
+        if refresh_clicked:
+            def _prog_cb(pct, msg):
+                p_val = int(pct * 100)
+                status_ph.markdown(
+                    f'''
+                    <div style="width:100%; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; padding:6px 12px; margin:6px 0 10px 0; box-sizing:border-box;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                            <span style="font-size:0.78rem; font-weight:700; color:#1E293B;">비트코인 최신 증분 데이터 갱신 및 검증 중</span>
+                            <span style="font-size:0.78rem; font-weight:800; color:#0284C7;">{p_val}%</span>
+                        </div>
+                        <div style="width:100%; height:6px; background:#E2E8F0; border-radius:3px; overflow:hidden;">
+                            <div style="width:{p_val}%; height:100%; background:#0284C7; transition:width 0.25s ease;"></div>
+                        </div>
+                        <div style="font-size:0.70rem; color:#64748B; margin-top:3px;">{msg}</div>
+                    </div>
+                    ''',
+                    unsafe_allow_html=True
+                )
+            metrics, eval_df = run_or_load_btc_regime_analysis(force_refresh=True, progress_callback=_prog_cb)
+            status_ph.empty()
+            st.toast("비트코인 최신 증분 데이터 갱신 및 워크포워드 검증이 완료되었습니다!")
+        else:
+            metrics, eval_df = run_or_load_btc_regime_analysis(force_refresh=False)
+
+        if eval_df.empty:
+            st.warning("비트코인 분석 데이터를 불러올 수 없습니다. '최신 데이터 갱신'을 눌러주세요.")
+            return
+
+        latest_row = eval_df.iloc[-1]
+        latest_date_str = eval_df.index[-1].strftime("%Y-%m-%d")
+        latest_price = latest_row["price"]
+        latest_regime = int(latest_row["regime"])
+        latest_log_ret = latest_row["log_ret"]
+        latest_vol = latest_row["realized_vol"]
+        latest_trend = latest_row["trend_ratio"]
+
+        # 2. Current Market Regime Announcement Card
+        is_vol_spike_false_bull = (latest_regime == 1 and latest_trend <= -0.10 and latest_vol >= 0.55)
+        if is_vol_spike_false_bull:
+            regime_title = "급락 고변동성 주의 (HMM 변동성 착시 - 분할 매집·현금 방어 병행)"
+            regime_desc = (
+                f"원시 HMM은 고변동성({latest_vol * 100:.1f}%)으로 Bull 클러스터를 감지했으나, 현재가가 200일선 대비 {latest_trend * 100:+.1f}% 하회한 급락 구간입니다. "
+                "추세 상승 전환으로 오해한 일괄 매수를 피하고, 200일선 회복·안착 전까지 현금 비중을 유지한 분할 대응을 권장합니다."
+            )
+            card_bg = "#FFFBEB"
+            card_border = "#FCD34D"
+            badge_bg = "#D97706"
+            badge_text = "VOLATILITY WARNING (고변동성 주의)"
+        elif latest_regime == 1:
+            regime_title = "상승 국면 (Bull Regime) - 롱(Long 100%) 포지션 권장"
+            regime_desc = "30일 실현 변동성 및 200일 장기 추세 괴리율 기준 강세장이 전개 중입니다. 상승 탄력에 편승하여 비트코인 롱 포지션을 유지합니다."
+            card_bg = "#F0FDF4"
+            card_border = "#86EFAC"
+            badge_bg = "#16A34A"
+            badge_text = "BULL REGIME (상승장)"
+        else:
+            regime_title = "하락/조정 국면 (Bear Regime) - 현금(Cash 0%) 방어 권장"
+            regime_desc = "200일선 하회 또는 변동성 급증으로 인한 하락 국면이 지속 중입니다. 자본 보존을 위해 무리한 매수를 지양하고 현금 비중 100%를 유지합니다."
+            card_bg = "#FEF2F2"
+            card_border = "#FCA5A5"
+            badge_bg = "#DC2626"
+            badge_text = "BEAR REGIME (하락장/위험구간)"
+
+        st.markdown(
+            f'''
+            <div style="background:{card_bg}; border:1px solid {card_border}; border-radius:8px; padding:12px 16px; margin:10px 0 14px 0; box-sizing:border-box;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span style="background:{badge_bg}; color:#FFFFFF; font-weight:800; font-size:0.73rem; padding:3px 9px; border-radius:4px; letter-spacing:-0.2px; white-space:nowrap;">
+                            {badge_text}
+                        </span>
+                        <span style="font-size:0.88rem; font-weight:700; color:#0F172A; line-height:1.35;">
+                            {regime_title}
+                        </span>
+                    </div>
+                    <span style="font-size:0.74rem; color:#64748B; white-space:nowrap;">
+                        기준일자: {latest_date_str} (일봉 종가 기준)
+                    </span>
+                </div>
+                <div style="font-size:0.77rem; color:#475569; margin-top:7px; line-height:1.45; word-break:keep-all;">
+                    {regime_desc}
+                </div>
+            </div>
+            ''',
+            unsafe_allow_html=True
+        )
+
+        # 3. Macro Feature & Price Metrics
+        f_c1, f_c2, f_c3, f_c4 = st.columns(4)
+        with f_c1:
+            st.metric(
+                label="비트코인 현재가 (BTC-USD)",
+                value=f"${latest_price:,.2f}",
+                delta=f"{latest_log_ret * 100:+.2f}% (1D)",
+                help="야후 파이낸스 / FDR 기준 실시간 일봉 종가"
+            )
+        with f_c2:
+            st.metric(
+                label="30일 실현 변동성 (연율화)",
+                value=f"{latest_vol * 100:.1f}%",
+                delta="HMM 상태 전이 팩터 1",
+                delta_color="off",
+                help="최근 30일 일일 로그 수익률의 표준편차에 sqrt(365)를 곱한 연율화 변동성"
+            )
+        with f_c3:
+            st.metric(
+                label="200일 장기 추세 괴리율",
+                value=f"{latest_trend * 100:+.1f}%",
+                delta=f"Mayer Multiple {(1.0 + latest_trend):.2f}x",
+                help="(현재가 - 200일 이동평균) / 200일 이동평균 (Mayer Multiple proxy)"
+            )
+        with f_c4:
+            total_days = len(eval_df)
+            st.metric(
+                label="OOS 실전 검증 기간",
+                value=f"{total_days:,}일",
+                delta=f"{eval_df.index[0].strftime('%Y.%m')} ~ {eval_df.index[-1].strftime('%Y.%m')}",
+                delta_color="off",
+                help="초기 3년 학습 후 주간 단위로 미래를 예측한 순수 아웃오브샘플(OOS) 검증 구간"
+            )
+
+        # 4. Dynamic Cycle & Top/Bottom Projection Dashboard (시황 연동 실시간 산출)
+        proj = CycleProjectionEngine.calculate(eval_df)
+        _card_pad = "10px 11px" if not _is_mobile_btc else "12px 14px"
+        _card_min_h = "260px" if not _is_mobile_btc else "245px"
+        _card_title_fs = "0.80rem" if not _is_mobile_btc else "0.85rem"
+        _card_desc_fs = "0.73rem" if not _is_mobile_btc else "0.76rem"
+        _card_box_fs = "0.70rem" if not _is_mobile_btc else "0.73rem"
+
+        with st.container(border=True):
+            header_html = (
+                '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; border-bottom:1px solid #E2E8F0; padding-bottom:8px;">'
+                '<div>'
+                '<div style="font-size:0.92rem; font-weight:800; color:#0F172A; line-height:1.3;">'
+                '[동적 거시 사이클 및 고점/저점 예측 분석 (시황 연동 실시간 산출)]'
+                '</div>'
+                '<div style="font-size:0.74rem; color:#64748B; margin-top:3px; line-height:1.35; word-break:keep-all;">'
+                '4년 반감기 주기론, Mayer Multiple 밸류에이션, 200주 이동평균선(200W SMA) 및 HMM 상태를 결합하여 현재 시황에 따라 자동 산출됩니다.'
+                '</div>'
+                '</div>'
+                f'<div style="font-size:0.71rem; color:#475569; background:#FFFFFF; border:1px solid #CBD5E1; padding:4px 9px; border-radius:4px; font-weight:600; white-space:nowrap;">'
+                f'데이터 기준: {proj["current_date"]} | 직전 ATH: ${proj["ath_price"]:,.0f} ({proj["days_since_ath"]}일 경과)'
+                '</div>'
+                '</div>'
+            )
+            st.markdown(header_html, unsafe_allow_html=True)
+
+            c1, c2, c3 = st.columns(3, gap="small")
+            with c1:
+                card1_html = (
+                    f'<div style="background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; padding:{_card_pad}; min-height:{_card_min_h}; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box; min-width:0;">'
+                    '<div>'
+                    '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; margin-bottom:7px; gap:4px;">'
+                    f'<span style="font-size:{_card_title_fs}; font-weight:700; color:#0F172A; line-height:1.3;">1. 가장 낮을 시점 (바닥 분석)</span>'
+                    f'<span style="background:{proj["bottom_badge_color"]}; color:#FFFFFF; font-size:0.68rem; font-weight:700; padding:2px 6px; border-radius:3px; white-space:nowrap;">'
+                    f'{proj["bottom_badge"]}'
+                    '</span>'
+                    '</div>'
+                    f'<div style="font-size:{_card_desc_fs}; color:#475569; line-height:1.45; margin-bottom:10px; word-break:keep-all; overflow-wrap:break-word;">{proj["bottom_desc"]}</div>'
+                    '</div>'
+                    f'<div style="background:#F1F5F9; border-radius:4px; padding:7px 9px; font-size:{_card_box_fs}; color:#334155; line-height:1.5; word-break:keep-all; overflow-wrap:break-word;">'
+                    f'<div>- <b>통계적 바닥 창구:</b> {proj["bottom_window_start"]} ~ {proj["bottom_window_end"]}</div>'
+                    f'<div>- <b>역사적 평균 바닥일:</b> {proj["bottom_window_avg"]} (고점 후 384일)</div>'
+                    f'<div>- <b>200주선 바닥 지지:</b> ${proj["sma_200w"]:,.0f}</div>'
+                    f'<div>- <b>Mayer 바닥 밴드:</b> ${proj["mayer_band_low"]:,.0f} ~ ${proj["mayer_band_high"]:,.0f}</div>'
+                    '</div>'
+                    '</div>'
+                )
+                st.markdown(card1_html, unsafe_allow_html=True)
+
+            with c2:
+                card2_html = (
+                    f'<div style="background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; padding:{_card_pad}; min-height:{_card_min_h}; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box; min-width:0;">'
+                    '<div>'
+                    '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; margin-bottom:7px; gap:4px;">'
+                    f'<span style="font-size:{_card_title_fs}; font-weight:700; color:#0F172A; line-height:1.3;">2. 상승기 진입 시점 (상승 시작)</span>'
+                    f'<span style="background:{proj["stage1_badge_color"]}; color:#FFFFFF; font-size:0.68rem; font-weight:700; padding:2px 6px; border-radius:3px; white-space:nowrap;">'
+                    f'{proj["stage1_badge"]}'
+                    '</span>'
+                    '</div>'
+                    f'<div style="font-size:{_card_desc_fs}; color:#475569; line-height:1.45; margin-bottom:10px; word-break:keep-all; overflow-wrap:break-word;">{proj["parabolic_desc"]}</div>'
+                    '</div>'
+                    f'<div style="background:#F1F5F9; border-radius:4px; padding:7px 9px; font-size:{_card_box_fs}; color:#334155; line-height:1.5; word-break:keep-all; overflow-wrap:break-word;">'
+                    f'<div>- <b>1단계 점진적 축적기:</b> {proj["stage1_date_str"]}</div>'
+                    f'<div>- <b>제5차 반감기 예정:</b> {proj["next_halving"]} (추정)</div>'
+                    f'<div>- <b>2단계 본격 폭등 랠리:</b> {proj["parabolic_start_avg"]} 전후</div>'
+                    f'<div>- <b>대세 상승 창구:</b> {proj["parabolic_start_min"]} ~ {proj["parabolic_start_max"]}</div>'
+                    '</div>'
+                    '</div>'
+                )
+                st.markdown(card2_html, unsafe_allow_html=True)
+
+            with c3:
+                card3_html = (
+                    f'<div style="background:#FFFFFF; border:1px solid #CBD5E1; border-radius:6px; padding:{_card_pad}; min-height:{_card_min_h}; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box; min-width:0;">'
+                    '<div>'
+                    '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; margin-bottom:7px; gap:4px;">'
+                    f'<span style="font-size:{_card_title_fs}; font-weight:700; color:#0F172A; line-height:1.3;">3. 상승 지속 및 최종 정점</span>'
+                    '<span style="background:#7C3AED; color:#FFFFFF; font-size:0.68rem; font-weight:700; padding:2px 6px; border-radius:3px; white-space:nowrap;">'
+                    '정점 도달 예측'
+                    '</span>'
+                    '</div>'
+                    f'<div style="font-size:{_card_desc_fs}; color:#475569; line-height:1.45; margin-bottom:10px; word-break:keep-all; overflow-wrap:break-word;">'
+                    '역대 2~4차 사이클의 반감기 후 최고점 도달 일수(525일, 548일, 534일)는 평균 536일(약 17.5~18개월)에 정밀하게 수렴합니다.'
+                    '</div>'
+                    '</div>'
+                    f'<div style="background:#F1F5F9; border-radius:4px; padding:7px 9px; font-size:{_card_box_fs}; color:#334155; line-height:1.5; word-break:keep-all; overflow-wrap:break-word;">'
+                    f'<div>- <b>예상 정점 윈도우:</b> {proj["peak_window_min"]} ~ {proj["peak_window_max"]}</div>'
+                    f'<div>- <b>평균 정점 예상일:</b> {proj["peak_window_avg"]} (2029년 4분기)</div>'
+                    f'<div>- <b>본격 폭등 지속 기간:</b> {proj["parabolic_duration_months"]}개월 (전체 {proj["total_cycle_duration_months"]}개월)</div>'
+                    f'<div>- <b>목표가 밴드:</b> ${proj["target_conservative"]:,.0f} ~ ${proj["target_optimistic"]:,.0f} (중립 ${proj["target_median"]:,.0f})</div>'
+                    '</div>'
+                    '</div>'
+                )
+                st.markdown(card3_html, unsafe_allow_html=True)
+
+        with st.expander("[역대 4개 사이클 vs 현재 사이클 벤치마크 비교 분석표]", expanded=False):
+            st.dataframe(proj["comparison_df"], use_container_width=True)
+            st.caption(
+                "알림: 상단 결과값은 고정된 상수가 아니며, 새로운 시세가 유입되거나 '최신 데이터 갱신' 실행 시 최신 종가, 200일선, HMM 레짐 상태에 따라 자동으로 재계산됩니다."
+            )
+
+    # 4-B. Bitcoin Top-Tier Analyst Q&A Console (PC: Top Right 50% Pane | Mobile: Stacked below Cycle Dashboard)
     btc_ctx = build_btc_analyst_context(eval_df, metrics, proj)
     if "btc_qa_hist" not in st.session_state:
         st.session_state["btc_qa_hist"] = []
@@ -7716,97 +7813,119 @@ def render_btc_regime_tab():
         st.session_state["btc_qa_active_q"] = ""
         st.session_state["btc_qa_active_ans"] = ""
 
-    with st.container(border=True):
-        bqa_h1, bqa_h2 = st.columns([4.8, 1.2], gap="small")
-        with bqa_h1:
-            st.markdown(
-                '<div style="font-size:0.95rem; font-weight:800; color:#0F172A; line-height:1.3;">'
-                '[비트코인 탑티어 애널리스트 Q&A]'
-                '</div>'
-                f'<div style="font-size:0.75rem; color:#64748B; margin-top:2px; line-height:1.35;">'
-                f'실시간 BTC-USD (${btc_ctx["current_price"]:,.0f} · 약 {btc_ctx["current_price_krw"]/10000:,.0f}만원) · 4년 반감기 사이클 · 200주선 · Mayer {btc_ctx["mayer_multiple"]:.2f}x · HMM 변동성 필터 연동'
-                '</div>',
-                unsafe_allow_html=True
-            )
-        with bqa_h2:
-            if st.button("질의 초기화", key="btn_reset_btc_qa", use_container_width=True):
-                st.session_state["btc_qa_hist"] = []
-                st.session_state["btc_qa_active_q"] = ""
-                st.session_state["btc_qa_active_ans"] = ""
+    def _render_btc_qa_box():
+        with st.container(border=True):
+            bqa_h1, bqa_h2 = st.columns([3.8, 1.2] if not _is_mobile_btc else [4.8, 1.2], gap="small")
+            with bqa_h1:
+                st.markdown(
+                    '<div style="font-size:0.95rem; font-weight:800; color:#0F172A; line-height:1.3;">'
+                    '[비트코인 탑티어 애널리스트 Q&A]'
+                    '</div>'
+                    f'<div style="font-size:0.74rem; color:#64748B; margin-top:3px; line-height:1.4; word-break:keep-all;">'
+                    f'실시간 BTC-USD (${btc_ctx["current_price"]:,.0f} · 약 {btc_ctx["current_price_krw"]/10000:,.0f}만원) · 4년 반감기 사이클 · 200주선 · Mayer {btc_ctx["mayer_multiple"]:.2f}x · HMM 변동성 필터 연동'
+                    '</div>',
+                    unsafe_allow_html=True
+                )
+            with bqa_h2:
+                if st.button("질의 초기화", key="btn_reset_btc_qa", use_container_width=True):
+                    st.session_state["btc_qa_hist"] = []
+                    st.session_state["btc_qa_active_q"] = ""
+                    st.session_state["btc_qa_active_ans"] = ""
+                    st.rerun()
+
+            btc_quick_items = [
+                ("지금 바닥? 진입 타점", "비트코인 분석 결과에 따르면 지금 바닥이라고 보고 진입해도 될까요?"),
+                ("적정 분할 매수가", "비트코인 분할 매수 적정 진입 가격대와 비중 전략을 달러와 원화로 알려줘."),
+                ("HMM 신호·변동성 검증", "현재 HMM 레짐(Bull/Bear)과 30일 변동성·200일선 괴리 신호가 신뢰할 만한지 검증해줘."),
+                ("차기 사이클 목표가", "제5차 반감기 차기 사이클 예상 목표가와 상승장 시작·정점 시점을 분석해줘."),
+            ]
+            selected_btc_q = None
+            if not _is_mobile_btc:
+                bq_r1 = st.columns(2, gap="small")
+                for bq_idx in range(2):
+                    bq_lbl, bq_prompt = btc_quick_items[bq_idx]
+                    with bq_r1[bq_idx]:
+                        if st.button(bq_lbl, key=f"btn_btc_quick_{bq_idx}", use_container_width=True):
+                            selected_btc_q = bq_prompt
+                bq_r2 = st.columns(2, gap="small")
+                for bq_idx in range(2, 4):
+                    bq_lbl, bq_prompt = btc_quick_items[bq_idx]
+                    with bq_r2[bq_idx - 2]:
+                        if st.button(bq_lbl, key=f"btn_btc_quick_{bq_idx}", use_container_width=True):
+                            selected_btc_q = bq_prompt
+            else:
+                bq_cols = st.columns(4, gap="small")
+                for bq_idx, (bq_lbl, bq_prompt) in enumerate(btc_quick_items):
+                    with bq_cols[bq_idx]:
+                        if st.button(bq_lbl, key=f"btn_btc_quick_{bq_idx}", use_container_width=True):
+                            selected_btc_q = bq_prompt
+
+            with st.form(key="btc_qa_custom_form", clear_on_submit=True, border=False):
+                bf_c1, bf_c2 = st.columns([3.8, 1.1] if not _is_mobile_btc else [4.6, 1.0], gap="small")
+                with bf_c1:
+                    btc_user_q = st.text_input(
+                        "비트코인 질문 입력",
+                        placeholder="비트코인에 대해 질문하세요 (예: 지금 바닥인가요? 얼마에 분할 매수하면 좋을까요?)",
+                        label_visibility="collapsed",
+                        key="input_btc_qa_custom"
+                    )
+                with bf_c2:
+                    btc_q_submitted = st.form_submit_button("질문 전송", type="primary", use_container_width=True)
+
+            eff_btc_q = None
+            if selected_btc_q:
+                eff_btc_q = selected_btc_q
+            elif btc_q_submitted:
+                cleaned_btc_q = (btc_user_q or "").strip()
+                if cleaned_btc_q:
+                    eff_btc_q = cleaned_btc_q
+                else:
+                    st.warning("질문 내용을 입력해 주세요.")
+
+            if eff_btc_q:
+                with st.spinner("비트코인 탑티어 수석 애널리스트가 실시간 시황·사이클·HMM 데이터를 종합 분석 중입니다..."):
+                    try:
+                        btc_ans = generate_btc_expert_answer(
+                            btc_ctx,
+                            eff_btc_q,
+                            chat_history=st.session_state["btc_qa_hist"],
+                        )
+                    except Exception as _btc_qa_err:
+                        btc_ans = f"비트코인 분석 답변 생성 중 오류가 발생했습니다: {_btc_qa_err}"
+                st.session_state["btc_qa_active_q"] = eff_btc_q
+                st.session_state["btc_qa_active_ans"] = btc_ans
+                st.session_state["btc_qa_hist"].append({"q": eff_btc_q, "ans": btc_ans})
                 st.rerun()
 
-        btc_quick_items = [
-            ("지금 바닥? 진입 타점", "비트코인 분석 결과에 따르면 지금 바닥이라고 보고 진입해도 될까요?"),
-            ("적정 분할 매수가", "비트코인 분할 매수 적정 진입 가격대와 비중 전략을 달러와 원화로 알려줘."),
-            ("HMM 신호·변동성 검증", "현재 HMM 레짐(Bull/Bear)과 30일 변동성·200일선 괴리 신호가 신뢰할 만한지 검증해줘."),
-            ("차기 사이클 목표가", "제5차 반감기 차기 사이클 예상 목표가와 상승장 시작·정점 시점을 분석해줘."),
-        ]
-        bq_cols = st.columns(4, gap="small")
-        selected_btc_q = None
-        for bq_idx, (bq_lbl, bq_prompt) in enumerate(btc_quick_items):
-            with bq_cols[bq_idx]:
-                if st.button(bq_lbl, key=f"btn_btc_quick_{bq_idx}", use_container_width=True):
-                    selected_btc_q = bq_prompt
-
-        with st.form(key="btc_qa_custom_form", clear_on_submit=True, border=False):
-            bf_c1, bf_c2 = st.columns([4.6, 1.0], gap="small")
-            with bf_c1:
-                btc_user_q = st.text_input(
-                    "비트코인 질문 입력",
-                    placeholder="비트코인에 대해 질문하세요 (예: 지금 바닥인가요? 얼마에 분할 매수하면 좋을까요? 10만달러 가능할까?)",
-                    label_visibility="collapsed",
-                    key="input_btc_qa_custom"
+            if st.session_state.get("btc_qa_active_ans"):
+                st.markdown(
+                    f"<div style='font-size:0.84rem; font-weight:700; color:#1E293B; background:#F8FAFC; padding:6px 12px; border-radius:6px; border:1px solid #CBD5E1; margin:4px 0 8px 0;'>"
+                    f"질문: <span style='color:#0284C7;'>[BTC-USD] {st.session_state['btc_qa_active_q']}</span>"
+                    f"</div>",
+                    unsafe_allow_html=True
                 )
-            with bf_c2:
-                btc_q_submitted = st.form_submit_button("질문 전송", type="primary", use_container_width=True)
+                st.markdown(
+                    f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(st.session_state['btc_qa_active_ans'])}\n\n</div>",
+                    unsafe_allow_html=True
+                )
 
-        eff_btc_q = None
-        if selected_btc_q:
-            eff_btc_q = selected_btc_q
-        elif btc_q_submitted:
-            cleaned_btc_q = (btc_user_q or "").strip()
-            if cleaned_btc_q:
-                eff_btc_q = cleaned_btc_q
-            else:
-                st.warning("질문 내용을 입력해 주세요.")
+            if len(st.session_state.get("btc_qa_hist", [])) > 1:
+                with st.expander(f"이전 비트코인 질문 기록 ({len(st.session_state['btc_qa_hist']) - 1}건)", expanded=False):
+                    for h_idx, h in enumerate(reversed(st.session_state["btc_qa_hist"][:-1])):
+                        st.markdown(f"**[질문] {h['q']}**")
+                        st.markdown(
+                            f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(h['ans'])}\n\n</div>",
+                            unsafe_allow_html=True
+                        )
+                        if h_idx < len(st.session_state["btc_qa_hist"]) - 2:
+                            st.divider()
 
-        if eff_btc_q:
-            with st.spinner("비트코인 탑티어 수석 애널리스트가 실시간 시황·사이클·HMM 데이터를 종합 분석 중입니다..."):
-                try:
-                    btc_ans = generate_btc_expert_answer(
-                        btc_ctx,
-                        eff_btc_q,
-                        chat_history=st.session_state["btc_qa_hist"],
-                    )
-                except Exception as _btc_qa_err:
-                    btc_ans = f"비트코인 분석 답변 생성 중 오류가 발생했습니다: {_btc_qa_err}"
-            st.session_state["btc_qa_active_q"] = eff_btc_q
-            st.session_state["btc_qa_active_ans"] = btc_ans
-            st.session_state["btc_qa_hist"].append({"q": eff_btc_q, "ans": btc_ans})
-            st.rerun()
-
-        if st.session_state.get("btc_qa_active_ans"):
-            st.markdown(
-                f"<div style='font-size:0.85rem; font-weight:700; color:#1E293B; background:#F8FAFC; padding:6px 12px; border-radius:6px; border:1px solid #CBD5E1; margin:4px 0 8px 0;'>"
-                f"질문: <span style='color:#0284C7;'>[BTC-USD] {st.session_state['btc_qa_active_q']}</span>"
-                f"</div>",
-                unsafe_allow_html=True
-            )
-            st.markdown(
-                f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(st.session_state['btc_qa_active_ans'])}\n\n</div>",
-                unsafe_allow_html=True
-            )
-
-        if len(st.session_state.get("btc_qa_hist", [])) > 1:
-            with st.expander(f"이전 비트코인 질문 기록 ({len(st.session_state['btc_qa_hist']) - 1}건)", expanded=False):
-                for h_idx, h in enumerate(reversed(st.session_state["btc_qa_hist"][:-1])):
-                    st.markdown(f"**[질문] {h['q']}**")
-                    st.markdown(
-                        f"<div class='quant-qa-body-wrap'>\n\n{_strip_redundant_qa_headers(h['ans'])}\n\n</div>",
-                        unsafe_allow_html=True
-                    )
-                    if h_idx < len(st.session_state["btc_qa_hist"]) - 2:
-                        st.divider()
+    if _btc_qa_ctx is not None:
+        with _btc_qa_ctx:
+            _render_btc_qa_box()
+    else:
+        st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
+        _render_btc_qa_box()
 
     st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
 

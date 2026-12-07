@@ -42,25 +42,14 @@ RAW_CACHE_FILE_PATH = os.path.join(
 # =====================================================================
 class DataPipeline:
     @staticmethod
-    def fetch_btc_data(ticker: str = "BTC-USD", start_date: str = "2014-01-01", force_online: bool = False) -> pd.DataFrame:
-        """야후 파이낸스 및 FDR에서 비트코인 일봉 데이터를 다운로드하고 정제합니다."""
+    def _download_btc_range(ticker: str, start_date: str) -> Optional[pd.DataFrame]:
+        """Downloads BTC-USD OHLCV starting from `start_date` via yfinance with FDR fallback."""
         df = None
-
-        # 1. Check local raw cache first if not forcing online refresh
-        if not force_online and os.path.exists(RAW_CACHE_FILE_PATH):
-            try:
-                cached_raw = pd.read_parquet(RAW_CACHE_FILE_PATH)
-                if not cached_raw.empty and len(cached_raw) > 500:
-                    return cached_raw
-            except Exception:
-                pass
-
-        # 2. Try yfinance first
         try:
             df = yf.download(ticker, start=start_date, progress=False)
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
-            if not df.empty and "Close" in df.columns and "Volume" in df.columns:
+            if df is not None and not df.empty and "Close" in df.columns and "Volume" in df.columns:
                 df = df[["Close", "Volume"]].dropna()
                 df.rename(columns={"Close": "price", "Volume": "volume"}, inplace=True)
             else:
@@ -68,32 +57,66 @@ class DataPipeline:
         except Exception:
             df = None
 
-        # 3. Fallback to FinanceDataReader
         if df is None or df.empty:
             try:
                 import FinanceDataReader as fdr
                 fdr_df = fdr.DataReader("BTC/USD", start=start_date)
-                if not fdr_df.empty:
+                if fdr_df is not None and not fdr_df.empty:
                     df = fdr_df[["Close", "Volume"]].dropna()
                     df.rename(columns={"Close": "price", "Volume": "volume"}, inplace=True)
             except Exception:
                 pass
 
-        # 4. Fallback to offline cached file if fetch failed
-        if (df is None or df.empty) and os.path.exists(RAW_CACHE_FILE_PATH):
+        if df is not None and not df.empty:
+            df.index = pd.to_datetime(df.index).tz_localize(None)
+            df.sort_index(inplace=True)
+        return df
+
+    @staticmethod
+    def fetch_btc_data(ticker: str = "BTC-USD", start_date: str = "2014-01-01", force_online: bool = False) -> pd.DataFrame:
+        """
+        야후 파이낸스 및 FDR에서 비트코인 일봉 데이터를 다운로드하고 정제합니다.
+        기존 로컬 캐시가 존재하면 과거 전체를 다시 내려받지 않고 마지막 캐시일 기준 최신 증분 데이터만
+        추가 조회하여 병합(Incremental Append)합니다.
+        """
+        cached_raw = None
+        if os.path.exists(RAW_CACHE_FILE_PATH):
             try:
-                df = pd.read_parquet(RAW_CACHE_FILE_PATH)
+                _tmp = pd.read_parquet(RAW_CACHE_FILE_PATH)
+                if not _tmp.empty and len(_tmp) > 500 and "price" in _tmp.columns:
+                    _tmp.index = pd.to_datetime(_tmp.index).tz_localize(None)
+                    _tmp.sort_index(inplace=True)
+                    cached_raw = _tmp
             except Exception:
-                pass
+                cached_raw = None
+
+        # 1. Use local cache directly if not forcing online refresh
+        if not force_online and cached_raw is not None:
+            return cached_raw
+
+        # 2. Incremental online refresh when local cache exists (fetch only recent delta with 5-day overlap)
+        df = None
+        if cached_raw is not None:
+            last_dt = cached_raw.index.max()
+            delta_start = (last_dt - pd.Timedelta(days=5)).strftime("%Y-%m-%d")
+            delta_df = DataPipeline._download_btc_range(ticker, delta_start)
+            if delta_df is not None and not delta_df.empty:
+                merged = pd.concat([cached_raw, delta_df])
+                merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+                df = merged
+            else:
+                df = cached_raw
+        else:
+            # 3. Full historical download only when no valid cache exists yet
+            df = DataPipeline._download_btc_range(ticker, start_date)
 
         if df is None or df.empty:
             raise RuntimeError("비트코인 데이터를 불러올 수 없습니다. 인터넷 연결 및 소스를 확인해주세요.")
 
-        # Ensure index is datetime
-        df.index = pd.to_datetime(df.index)
+        df.index = pd.to_datetime(df.index).tz_localize(None)
         df.sort_index(inplace=True)
 
-        # Save to raw cache
+        # Save updated cache
         try:
             os.makedirs(os.path.dirname(RAW_CACHE_FILE_PATH), exist_ok=True)
             df.to_parquet(RAW_CACHE_FILE_PATH)
@@ -206,7 +229,8 @@ class WalkForwardValidator:
                     regime_preds[loc] = existing_df.loc[dt, "regime"]
                 valid_locs = np.where(~np.isnan(regime_preds))[0]
                 if len(valid_locs) > 0:
-                    start_idx = max(self.init_train_len, valid_locs[-1] + 1)
+                    # Re-evaluate at least the latest 2 days in case intraday close was finalized
+                    start_idx = max(self.init_train_len, valid_locs[-1] - 1)
 
         i = start_idx
         current_model = None
@@ -653,25 +677,26 @@ def run_or_load_btc_regime_analysis(
         except Exception:
             pass
 
-    # Check if we have existing cached results for incremental validation
+    # Always reuse existing cached walk-forward regimes so refresh only computes newly appended days
     existing_cached_df = None
-    if not force_refresh and os.path.exists(CACHE_FILE_PATH):
+    if os.path.exists(CACHE_FILE_PATH):
         try:
             prev_df = pd.read_parquet(CACHE_FILE_PATH)
             if not prev_df.empty and "regime" in prev_df.columns:
+                prev_df.index = pd.to_datetime(prev_df.index).tz_localize(None)
                 existing_cached_df = prev_df
         except Exception:
             pass
 
-    # Execute workflow (incremental if previous cache exists)
+    # Execute incremental workflow (append only latest delta prices & validate newly added days)
     if progress_callback:
-        progress_callback(0.05, "비트코인 과거 시세 다운로드 중...")
+        progress_callback(0.10, "기존 캐시 유지 · 최신 증분 시세만 조회 중...")
 
     raw_data = DataPipeline.fetch_btc_data("BTC-USD", start_date="2014-01-01", force_online=force_refresh)
     feature_data = DataPipeline.build_features(raw_data)
 
     if progress_callback:
-        progress_callback(0.15, "HMM 2-State 워크포워드 증분 검증 시작 (Expanding Window)...")
+        progress_callback(0.35, "신규 구간만 HMM 워크포워드 증분 검증 중...")
 
     validator = WalkForwardValidator(initial_train_years=3, rebalance_freq_days=7)
     validated_df = validator.run(feature_data, existing_df=existing_cached_df, progress_callback=progress_callback)
