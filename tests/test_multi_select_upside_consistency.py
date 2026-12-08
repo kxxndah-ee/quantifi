@@ -278,8 +278,122 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         self.assertNotIn("시가(%)", grid_cfg_sec)
         self.assertNotIn("고가(%)", grid_cfg_sec)
         self.assertNotIn("저가(%)", grid_cfg_sec)
-        self.assertIn('sc_df = st.session_state.get("screener_results")', content)
+        self.assertIn('for _sc_key in ("screened_display_df", "screened_results_df", "screener_results"):', content)
+        self.assertIn('st.session_state["screened_display_df"] = df_sc_disp', content)
         self.assertIn("df_live_bar = pd.DataFrame", content)
+
+    def test_get_stock_factsheet_payload_syncs_from_screened_results_df(self):
+        """Q&A payload must synchronize live Screener score/price/rsi/ma_status so Screener and Q&A rankings match 100%."""
+        from unittest.mock import patch
+        import pandas as pd
+        import app
+        from src.core.quant_analyst import calculate_intraday_dynamic_upside
+
+        sc_df = pd.DataFrame(
+            [
+                {
+                    "code": "042000",
+                    "name": "카페24",
+                    "score": 89.9,
+                    "label": "강세(당일단타)",
+                    "strategy_tag": "당일단타 (당일 +5%)",
+                    "close": 19410.0,
+                    "open": 18840.0,
+                    "high": 19510.0,
+                    "low": 17560.0,
+                    "prev_close": 17030.0,
+                    "change_pct": 13.98,
+                    "vol_ratio": 1.89,
+                    "rsi": 66.8,
+                    "ma_status": "단기골든 (5>20)",
+                    "tp_pct": 5.0,
+                    "sl_pct": 2.5,
+                    "volume": 580000,
+                },
+                {
+                    "code": "290270",
+                    "name": "휴네시온",
+                    "score": 97.0,
+                    "label": "초강세(급등주도)",
+                    "strategy_tag": "당일단타 (당일 +5%)",
+                    "close": 3955.0,
+                    "open": 3580.0,
+                    "high": 4320.0,
+                    "low": 3550.0,
+                    "prev_close": 3325.0,
+                    "change_pct": 18.95,
+                    "vol_ratio": 10.19,
+                    "rsi": 83.5,
+                    "ma_status": "단기골든 (5>20)",
+                    "tp_pct": 5.0,
+                    "sl_pct": 2.5,
+                    "volume": 2700000,
+                },
+            ]
+        )
+        stale_base_cafe24 = {
+            "code": "042000",
+            "name": "카페24",
+            "score": 41.2,
+            "label": "약세",
+            "strategy_tag": "일반 기술적 진단",
+            "close": 19300.0,
+            "open": 18840.0,
+            "high": 19510.0,
+            "low": 17560.0,
+            "prev_close": 17030.0,
+            "change_pct": 13.33,
+            "vol_ratio": 1.89,
+            "rsi": 55.0,
+            "ma_status": "역배열",
+            "tp_pct": 3.0,
+            "sl_pct": 2.0,
+            "volume": 500000,
+            "breakdown": {"rsi_val": 55.0, "vol_ratio": 1.89, "ma_status": "역배열"},
+        }
+        stale_base_hunesion = {
+            "code": "290270",
+            "name": "휴네시온",
+            "score": 97.0,
+            "label": "초강세(급등주도)",
+            "strategy_tag": "당일단타 (당일 +5%)",
+            "close": 3980.0,
+            "open": 3580.0,
+            "high": 4320.0,
+            "low": 3550.0,
+            "prev_close": 3325.0,
+            "change_pct": 19.70,
+            "vol_ratio": 10.19,
+            "rsi": 83.5,
+            "ma_status": "단기골든 (5>20)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "volume": 2700000,
+            "breakdown": {"rsi_val": 83.5, "vol_ratio": 10.19, "ma_status": "단기골든 (5>20)"},
+        }
+
+        def fake_cached(c):
+            return stale_base_cafe24 if c == "042000" else stale_base_hunesion
+
+        with patch.object(app, "_get_stock_factsheet_payload_cached", side_effect=fake_cached), \
+             patch.dict(app.st.session_state, {"screened_display_df": sc_df}, clear=False):
+            p_cafe = app.get_stock_factsheet_payload("042000")
+            p_hune = app.get_stock_factsheet_payload("290270")
+
+        self.assertAlmostEqual(p_cafe["score"], 89.9, places=1)
+        self.assertEqual(p_cafe["label"], "강세(당일단타)")
+        self.assertAlmostEqual(p_cafe["close"], 19410.0, places=1)
+        self.assertAlmostEqual(p_cafe["breakdown"]["rsi_val"], 66.8, places=1)
+        self.assertEqual(p_cafe["breakdown"]["ma_status"], "단기골든 (5>20)")
+
+        dt_now = datetime(2026, 12, 8, 9, 34, 0)
+        sc_upside_cafe = calculate_intraday_dynamic_upside(sc_df.iloc[0].to_dict(), current_dt=dt_now)["room"]
+        sc_upside_hune = calculate_intraday_dynamic_upside(sc_df.iloc[1].to_dict(), current_dt=dt_now)["room"]
+        ranked = rank_stocks_for_intraday_upside([p_cafe, p_hune], question="카페24, 휴네시온 중 현시각 이후 더 많이 오를 종목", current_dt=dt_now)
+
+        self.assertEqual(ranked[0]["code"], "042000")
+        self.assertAlmostEqual(ranked[0]["expected_upside_pct"], sc_upside_cafe, places=1)
+        self.assertAlmostEqual(ranked[1]["expected_upside_pct"], sc_upside_hune, places=1)
 
 
 if __name__ == "__main__":

@@ -3407,8 +3407,13 @@ def get_stock_factsheet_payload(code: str) -> Dict[str, Any]:
         payload["breakdown"] = dict(base["breakdown"])
 
     try:
-        sc_df = st.session_state.get("screener_results")
-        if sc_df is not None and not sc_df.empty and "code" in sc_df.columns:
+        sc_df = None
+        for _sc_key in ("screened_display_df", "screened_results_df", "screener_results"):
+            _cand = st.session_state.get(_sc_key)
+            if _cand is not None and not _cand.empty and "code" in _cand.columns:
+                sc_df = _cand
+                break
+        if sc_df is not None:
             clean_c = str(payload.get("code") or code).strip().zfill(6)
             matched = sc_df[sc_df["code"].astype(str).str.zfill(6) == clean_c]
             if not matched.empty:
@@ -3432,12 +3437,28 @@ def get_stock_factsheet_payload(code: str) -> Dict[str, Any]:
                     payload["vol_ratio"] = vr_sc
                     if isinstance(payload.get("breakdown"), dict):
                         payload["breakdown"]["vol_ratio"] = vr_sc
+                if srow.get("rsi") is not None and _safe_float_val(srow.get("rsi"), 0.0) > 0:
+                    rsi_sc = _safe_float_val(srow.get("rsi"), payload.get("rsi", 50.0))
+                    payload["rsi"] = rsi_sc
+                    if isinstance(payload.get("breakdown"), dict):
+                        payload["breakdown"]["rsi_val"] = rsi_sc
+                if srow.get("ma_status"):
+                    ma_sc = str(srow["ma_status"])
+                    payload["ma_status"] = ma_sc
+                    if isinstance(payload.get("breakdown"), dict):
+                        payload["breakdown"]["ma_status"] = ma_sc
                 if srow.get("close") is not None and _safe_float_val(srow.get("close"), 0.0) > 0:
                     payload["close"] = _safe_float_val(srow.get("close"), payload["close"])
                     payload["open"] = _safe_float_val(srow.get("open"), payload["open"])
                     payload["high"] = _safe_float_val(srow.get("high"), payload["high"])
                     payload["low"] = _safe_float_val(srow.get("low"), payload["low"])
                     payload["change_pct"] = _safe_float_val(srow.get("change_pct"), payload["change_pct"])
+                    if srow.get("open_pct") is not None:
+                        payload["open_pct"] = _safe_float_val(srow.get("open_pct"), payload.get("open_pct", 0.0))
+                    if srow.get("high_pct") is not None:
+                        payload["high_pct"] = _safe_float_val(srow.get("high_pct"), payload.get("high_pct", 0.0))
+                    if srow.get("low_pct") is not None:
+                        payload["low_pct"] = _safe_float_val(srow.get("low_pct"), payload.get("low_pct", 0.0))
                     if srow.get("prev_close") is not None and _safe_float_val(srow.get("prev_close"), 0.0) > 0:
                         payload["prev_close"] = _safe_float_val(srow.get("prev_close"), payload["prev_close"])
                     if srow.get("volume") is not None and _safe_float_val(srow.get("volume"), 0.0) > 0:
@@ -6019,6 +6040,7 @@ with _tab1_screener_ctx:
             df_sc_disp = df_sc_disp.sort_values("name", ascending=True)
 
         df_sc_disp = df_sc_disp.reset_index(drop=True)
+        st.session_state["screened_display_df"] = df_sc_disp
         total_sc_items = len(df_sc_disp)
 
         # Screener Display Table Height (10 rows fixed height with smooth internal scrolling)
