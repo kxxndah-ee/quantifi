@@ -580,7 +580,11 @@ def evaluate_intraday_daytrade_candidate(
         vol_pts = min(4.5, max(0.0, (vol_ratio_vs_prev - 0.50) * 1.5))
         val_pts = min(3.0, (today_val / 1e8) / 400.0)
         room_pts = 1.5 if room_to_limit >= 12.0 else (0.5 if room_to_limit >= 6.0 else -1.5)
-        score_val = round(min(96.5, max(81.0, 81.0 + supp_pts + vol_pts + val_pts + room_pts)), 1)
+        open_gap_pct = ((open_p - prev_close) / prev_close) * 100.0
+        gap_pen = -3.5 if (open_gap_pct >= 9.0 and vol_ratio_vs_prev < 2.5 and gain_from_open < 5.0) else (
+            -1.5 if (open_gap_pct >= 7.0 and vol_ratio_vs_prev < 2.0 and gain_from_open < 4.5) else 0.0
+        )
+        score_val = round(min(96.5, max(78.0, 81.0 + supp_pts + vol_pts + val_pts + room_pts + gap_pen)), 1)
         label_val = "강세(당일단타)"
         tag_val = "실시간 당일단타 (당일 +5% 돌파)"
         candle_type_desc = "수급 폭발 장중 시초가 돌파봉"

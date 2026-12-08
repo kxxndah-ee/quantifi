@@ -391,9 +391,12 @@ class TestMultiSelectUpsideConsistency(unittest.TestCase):
         sc_upside_hune = calculate_intraday_dynamic_upside(sc_df.iloc[1].to_dict(), current_dt=dt_now)["room"]
         ranked = rank_stocks_for_intraday_upside([p_cafe, p_hune], question="카페24, 휴네시온 중 현시각 이후 더 많이 오를 종목", current_dt=dt_now)
 
-        self.assertEqual(ranked[0]["code"], "042000")
-        self.assertAlmostEqual(ranked[0]["expected_upside_pct"], sc_upside_cafe, places=1)
-        self.assertAlmostEqual(ranked[1]["expected_upside_pct"], sc_upside_hune, places=1)
+        # High-volume (+10.19x) post-open rally leader 휴네시온 must beat excessive-gap (+10.63%) low-vol (1.89x) 카페24
+        # in BOTH Screener and Q&A with identical expected upside figures.
+        self.assertGreater(sc_upside_hune, sc_upside_cafe)
+        self.assertEqual(ranked[0]["code"], "290270")
+        self.assertAlmostEqual(ranked[0]["expected_upside_pct"], sc_upside_hune, places=1)
+        self.assertAlmostEqual(ranked[1]["expected_upside_pct"], sc_upside_cafe, places=1)
 
 
 if __name__ == "__main__":

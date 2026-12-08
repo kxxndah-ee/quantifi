@@ -6,6 +6,7 @@ and optional Gemini GenAI API.
 """
 
 import os
+import math
 import json
 import logging
 from datetime import datetime
@@ -302,16 +303,32 @@ def calculate_intraday_dynamic_upside(
     ma_status = str(breakdown.get("ma_status") or stock_info.get("ma_status") or "")
     name = str(stock_info.get("name") or "")
 
-    # 1. Circuit limit (+30% KRX ceiling)
+    # 1. Circuit limit (+30% KRX ceiling) & intraday structure
     limit_price = prev_close * 1.30 if prev_close > 0 else close * 1.30
     max_circuit_room = max(0.0, ((limit_price - close) / close * 100.0)) if close > 0 else 30.0
+    open_gap_pct = ((open_p - prev_close) / prev_close * 100.0) if (prev_close > 0 and open_p > 0) else 0.0
+    intraday_gain_pct = ((close - open_p) / open_p * 100.0) if (open_p > 0 and close > 0) else 0.0
+    is_high_vol_leader = (vol_ratio >= 5.0 and intraday_gain_pct >= 7.0)
 
     # 2. Base momentum upside potential
+    #    - Uncapped logarithmic volume boost above 3x distinguishes explosive 10x leaders from weak 1.8x moves
+    #    - Real post-open buying momentum (close vs open) rewards genuine intraday demand over overnight gap-only lifts
     base_gain = 1.0 + (score * 0.05)
-    vol_boost = min(2.5, max(0.0, (vol_ratio - 1.0) * 0.8))
+    vol_boost = min(1.6, max(0.0, (vol_ratio - 1.0) * 0.8))
+    if vol_ratio > 3.0:
+        vol_boost += min(2.4, math.log1p(vol_ratio - 3.0) * 1.15)
+    intraday_boost = min(2.2, max(-0.8, (intraday_gain_pct - 2.0) * 0.25))
     ma_boost = 0.8 if "정배열" in ma_status else (0.3 if any(w in ma_status for w in ["밀집", "수렴"]) else (-0.6 if "역배열" in ma_status else 0.0))
-    rsi_boost = 0.6 if 48.0 <= rsi <= 68.0 else (-0.7 if rsi > 75.0 else (-0.5 if rsi < 35.0 else 0.0))
-    full_day_potential = max(1.2, base_gain + vol_boost + ma_boost + rsi_boost)
+    if 48.0 <= rsi <= 68.0:
+        rsi_boost = 0.6
+    elif rsi > 75.0:
+        # High-volume breakout leaders routinely hold RSI 80+ during initial surge; soften double penalty
+        rsi_boost = -0.15 if is_high_vol_leader else -0.7
+    elif rsi < 35.0:
+        rsi_boost = -0.5
+    else:
+        rsi_boost = 0.0
+    full_day_potential = max(1.2, base_gain + vol_boost + intraday_boost + ma_boost + rsi_boost)
 
     # 3. Session & Time Decay Factor
     if current_dt is None:
@@ -344,9 +361,7 @@ def calculate_intraday_dynamic_upside(
         else:
             time_label = f"오전장({now_h:02d}:{now_m:02d})"
 
-    # 4. Intraday price action & breakout quality
-    # Strong high-pinning breakout (high candle support, minimal upper wick) has higher continuation probability;
-    # heavy upper shadow (dumping off intraday high) indicates overhead supply and dampens remaining upside.
+    # 4. Intraday price action, opening-gap exhaustion, & breakout quality
     day_range = max(1.0, high_p - low_p)
     candle_support_pct = ((close - low_p) / day_range * 100.0) if day_range > 0 else 50.0
     body_top = max(open_p, close)
@@ -357,9 +372,20 @@ def calculate_intraday_dynamic_upside(
     elif candle_support_pct >= 70.0 and upper_shadow_pct < 2.0:
         pa_mult = 1.05
     elif upper_shadow_pct >= 2.5 or candle_support_pct < 60.0:
-        pa_mult = 0.72
+        # High-volume leaders (5x+ vol, 7%+ post-open rally) pulling back above midpoint retain 2nd-wave potential
+        pa_mult = 0.88 if (is_high_vol_leader and candle_support_pct >= 50.0) else 0.72
     else:
         pa_mult = 0.90
+
+    # Opening-gap exhaustion guard: excessive gap-up with weak volume & weak post-open follow-through often fades
+    if open_gap_pct >= 9.0 and vol_ratio < 3.5 and intraday_gain_pct < 5.0:
+        gap_mult = 0.68
+    elif open_gap_pct >= 7.0 and vol_ratio < 3.0 and intraday_gain_pct < 5.5:
+        gap_mult = 0.80
+    elif open_gap_pct >= 12.0 and intraday_gain_pct < 3.0:
+        gap_mult = 0.72
+    else:
+        gap_mult = 1.0
 
     # Mega-cap dampener
     if any(k in name for k in ["삼성전자", "SK하이닉스", "LG에너지", "현대차", "기아", "POSCO", "NAVER", "카카오"]):
@@ -368,7 +394,7 @@ def calculate_intraday_dynamic_upside(
     pivot_p = (high_p + low_p + close) / 3.0 if (high_p > 0 and low_p > 0 and close > 0) else close
     resist_1 = max(high_p if high_p > close else close * 1.015, pivot_p * 1.01) if close > 0 else 0.0
 
-    raw_room = full_day_potential * time_factor * pa_mult * 0.85
+    raw_room = full_day_potential * time_factor * pa_mult * gap_mult * 0.70
     dynamic_room = round(max(0.4, min(max_circuit_room, raw_room)), 1)
     target_price = round_krx_tick(close * (1.0 + dynamic_room / 100.0)) if close > 0 else 0.0
 
