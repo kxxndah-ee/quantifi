@@ -3779,13 +3779,17 @@ def render_market_macro_qa_view(compact_split: bool = False):
     if "qa_hist_market" not in st.session_state:
         st.session_state["qa_hist_market"] = []
 
+    _mkt_use_ai = (st.session_state.get("qa_answer_engine", "quant") == "ai")
+    _mkt_engine_tag = "AI 분석" if _mkt_use_ai else "퀀트 공식"
+
     if not ans:
         with st.spinner("AI 퀀트 수석 애널리스트가 국내·미국 증시 및 거시경제 지표를 정밀 분석 중입니다..."):
             try:
                 ans = generate_market_macro_answer(
                     prompt,
                     category=cat,
-                    chat_history=st.session_state["qa_hist_market"]
+                    chat_history=st.session_state["qa_hist_market"],
+                    use_ai=_mkt_use_ai,
                 )
             except Exception as _e:
                 ans = f"분석 리포트 생성 중 오류가 발생했습니다: {_e}"
@@ -3797,7 +3801,8 @@ def render_market_macro_qa_view(compact_split: bool = False):
     with st.container(border=True):
         st.markdown(
             f"<div style='font-size:0.85rem; font-weight:700; color:#1E293B; background:#F8FAFC; padding:6px 12px; border-radius:6px; border:1px solid #CBD5E1; margin:2px 0 8px 0;'>"
-            f"질문: <span style='color:#0284C7;'>[{label}] {prompt}</span>"
+            f"질문: <span style='color:#0284C7;'>[{label}] {prompt}</span> "
+            f"<span style='font-size:0.72rem; font-weight:700; color:#475569; background:#E2E8F0; padding:1px 6px; border-radius:4px; margin-left:4px;'>{_mkt_engine_tag}</span>"
             f"</div>",
             unsafe_allow_html=True
         )
@@ -3901,7 +3906,8 @@ def render_market_macro_qa_view(compact_split: bool = False):
                         new_ans = generate_market_macro_answer(
                             b_prompt,
                             category=b_cat,
-                            chat_history=st.session_state["qa_hist_market"]
+                            chat_history=st.session_state["qa_hist_market"],
+                            use_ai=_mkt_use_ai,
                         )
                     st.session_state["qa_market_prompt"] = b_prompt
                     st.session_state["qa_market_label"] = b_lbl
@@ -4092,6 +4098,12 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
     if cache_key not in st.session_state:
         st.session_state[cache_key] = {}
 
+    if "qa_answer_engine" not in st.session_state:
+        st.session_state["qa_answer_engine"] = "quant"
+    _qa_engine_mode = st.session_state["qa_answer_engine"]
+    _qa_use_ai = (_qa_engine_mode == "ai")
+    _qa_engine_tag = "AI 분석" if _qa_use_ai else "퀀트 공식"
+
     # 2. STEP 1 (TOP): 통합 질문 입력 콘솔 (상단 텍스트 삭제 후 좌측에 컴팩트한 동일 사이즈로 시세 동기화 / 질의 초기화 배치)
     is_market_mode = (st.session_state.get("qa_view_mode") == "market_macro")
     with st.container(border=True):
@@ -4118,6 +4130,43 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                     st.session_state["qa_market_category"] = "general"
                     st.session_state["qa_has_active_result"] = True
                     st.session_state.pop("qa_active_ans_market", None)
+                    st.rerun()
+
+        # 답변 엔진 전환 버튼 2종: 퀀트 공식 분석 vs AI 활용 분석
+        eng_c1, eng_c2 = st.columns(2, gap="small")
+        with eng_c1:
+            if st.button(
+                "퀀트 공식 분석",
+                key="btn_qa_engine_quant",
+                type="primary" if _qa_engine_mode == "quant" else "secondary",
+                use_container_width=True,
+            ):
+                if _qa_engine_mode != "quant":
+                    st.session_state["qa_answer_engine"] = "quant"
+                    st.session_state[cache_key] = {}
+                    st.session_state.pop(qa_active_ans_key, None)
+                    st.session_state.pop("qa_active_ans_market", None)
+                    for c_c in st.session_state.get("qa_compared_codes", []):
+                        st.session_state.pop(f"qa_active_ans_{c_c}", None)
+                        if f"qa_ans_cache_{c_c}" in st.session_state:
+                            st.session_state[f"qa_ans_cache_{c_c}"] = {}
+                    st.rerun()
+        with eng_c2:
+            if st.button(
+                "AI 활용 분석",
+                key="btn_qa_engine_ai",
+                type="primary" if _qa_engine_mode == "ai" else "secondary",
+                use_container_width=True,
+            ):
+                if _qa_engine_mode != "ai":
+                    st.session_state["qa_answer_engine"] = "ai"
+                    st.session_state[cache_key] = {}
+                    st.session_state.pop(qa_active_ans_key, None)
+                    st.session_state.pop("qa_active_ans_market", None)
+                    for c_c in st.session_state.get("qa_compared_codes", []):
+                        st.session_state.pop(f"qa_active_ans_{c_c}", None)
+                        if f"qa_ans_cache_{c_c}" in st.session_state:
+                            st.session_state[f"qa_ans_cache_{c_c}"] = {}
                     st.rerun()
 
         if sync_btn:
@@ -4200,7 +4249,8 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                             ans = generate_market_macro_answer(
                                 eff_question,
                                 category=parsed.get("market_macro_category", "general"),
-                                chat_history=st.session_state["qa_hist_market"]
+                                chat_history=st.session_state["qa_hist_market"],
+                                use_ai=_qa_use_ai,
                             )
                         except Exception as _e:
                             ans = f"시장/거시경제 분석 답변 생성 중 오류가 발생했습니다: {_e}"
@@ -4220,7 +4270,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                         resolved_code = str(winner_payload["code"]).strip().zfill(6)
                         t_prev_hist = st.session_state.get(f"qa_hist_{resolved_code}", [])
                         try:
-                            ans = generate_quant_expert_answer(winner_payload, eff_question, compare_stocks=ranked_payloads, chat_history=t_prev_hist)
+                            ans = generate_quant_expert_answer(winner_payload, eff_question, compare_stocks=ranked_payloads, chat_history=t_prev_hist, use_ai=_qa_use_ai)
                         except Exception as _e:
                             ans = f"복합 비교 분석 답변 생성 중 오류가 발생했습니다: {_e}"
 
@@ -4257,7 +4307,7 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                     with st.spinner("수석 애널리스트가 질문 대상 종목의 실시간 퀀트 지표와 답변을 산출 중입니다..."):
                         target_payload = get_stock_factsheet_payload(resolved_code)
                         try:
-                            ans = generate_quant_expert_answer(target_payload, _resolved_q_prompt, chat_history=st.session_state[target_hist_key])
+                            ans = generate_quant_expert_answer(target_payload, _resolved_q_prompt, chat_history=st.session_state[target_hist_key], use_ai=_qa_use_ai)
                         except Exception as _e:
                             ans = f"분석 답변 생성 중 오류가 발생했습니다: {_e}"
 
@@ -4330,7 +4380,8 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                         q_ans = generate_quant_expert_answer(
                             payload,
                             q_prompt,
-                            chat_history=st.session_state.get(qa_hist_key, [])
+                            chat_history=st.session_state.get(qa_hist_key, []),
+                            use_ai=_qa_use_ai,
                         )
                     except Exception as _e:
                         q_ans = f"답변 생성 중 일시적인 오류가 발생했습니다: {_e}"
@@ -4377,13 +4428,15 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                         ranked_c_payloads[0],
                         parsed_q["question"],
                         compare_stocks=ranked_c_payloads,
-                        chat_history=st.session_state.get(qa_hist_key, [])
+                        chat_history=st.session_state.get(qa_hist_key, []),
+                        use_ai=_qa_use_ai,
                     )
                 else:
                     q_ans = generate_quant_expert_answer(
                         payload,
                         parsed_q["question"],
-                        chat_history=st.session_state.get(qa_hist_key, [])
+                        chat_history=st.session_state.get(qa_hist_key, []),
+                        use_ai=_qa_use_ai,
                     )
                 st.session_state[qa_active_ans_key] = q_ans
 
@@ -4394,7 +4447,8 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
 
         st.markdown(
             f"<div style='font-size:0.85rem; font-weight:700; color:#1E293B; background:#F8FAFC; padding:6px 12px; border-radius:6px; border:1px solid #CBD5E1; margin:2px 0 8px 0;'>"
-            f"질문: <span style='color:#0284C7;'>{disp_title}</span>"
+            f"질문: <span style='color:#0284C7;'>{disp_title}</span> "
+            f"<span style='font-size:0.72rem; font-weight:700; color:#475569; background:#E2E8F0; padding:1px 6px; border-radius:4px; margin-left:4px;'>{_qa_engine_tag}</span>"
             f"</div>",
             unsafe_allow_html=True
         )
@@ -7831,9 +7885,15 @@ def render_btc_regime_tab(mobile_view: Optional[bool] = None):
         st.session_state["btc_qa_active_q"] = ""
     if "btc_qa_active_ans" not in st.session_state:
         st.session_state["btc_qa_active_ans"] = ""
+    if "btc_qa_answer_engine" not in st.session_state:
+        st.session_state["btc_qa_answer_engine"] = "quant"
     if refresh_clicked:
         st.session_state["btc_qa_active_q"] = ""
         st.session_state["btc_qa_active_ans"] = ""
+
+    _btc_engine_mode = st.session_state["btc_qa_answer_engine"]
+    _btc_use_ai = (_btc_engine_mode == "ai")
+    _btc_engine_tag = "AI 분석" if _btc_use_ai else "퀀트 공식"
 
     def _render_btc_qa_box():
         with st.container(border=True):
@@ -7854,6 +7914,53 @@ def render_btc_regime_tab(mobile_view: Optional[bool] = None):
                     st.session_state["btc_qa_active_q"] = ""
                     st.session_state["btc_qa_active_ans"] = ""
                     st.rerun()
+
+            # 비트코인 Q&A 답변 엔진 전환 버튼 2종: 퀀트 공식 분석 vs AI 활용 분석
+            beng_c1, beng_c2 = st.columns(2, gap="small")
+            _btc_recompute_active = False
+            with beng_c1:
+                if st.button(
+                    "퀀트 공식 분석",
+                    key="btn_btc_qa_engine_quant",
+                    type="primary" if _btc_engine_mode == "quant" else "secondary",
+                    use_container_width=True,
+                ):
+                    if _btc_engine_mode != "quant":
+                        st.session_state["btc_qa_answer_engine"] = "quant"
+                        if st.session_state.get("btc_qa_active_q"):
+                            st.session_state["btc_qa_active_ans"] = ""
+                            _btc_recompute_active = True
+                        else:
+                            st.rerun()
+            with beng_c2:
+                if st.button(
+                    "AI 활용 분석",
+                    key="btn_btc_qa_engine_ai",
+                    type="primary" if _btc_engine_mode == "ai" else "secondary",
+                    use_container_width=True,
+                ):
+                    if _btc_engine_mode != "ai":
+                        st.session_state["btc_qa_answer_engine"] = "ai"
+                        if st.session_state.get("btc_qa_active_q"):
+                            st.session_state["btc_qa_active_ans"] = ""
+                            _btc_recompute_active = True
+                        else:
+                            st.rerun()
+
+            if _btc_recompute_active and st.session_state.get("btc_qa_active_q"):
+                _re_use_ai = (st.session_state["btc_qa_answer_engine"] == "ai")
+                with st.spinner("선택하신 분석 모드로 비트코인 답변을 재산출 중입니다..."):
+                    try:
+                        _re_ans = generate_btc_expert_answer(
+                            btc_ctx,
+                            st.session_state["btc_qa_active_q"],
+                            chat_history=st.session_state["btc_qa_hist"][:-1],
+                            use_ai=_re_use_ai,
+                        )
+                    except Exception as _re_err:
+                        _re_ans = f"비트코인 분석 답변 생성 중 오류가 발생했습니다: {_re_err}"
+                st.session_state["btc_qa_active_ans"] = _re_ans
+                st.rerun()
 
             btc_quick_items = [
                 ("지금 바닥? 진입 타점", "비트코인 분석 결과에 따르면 지금 바닥이라고 보고 진입해도 될까요?"),
@@ -7911,6 +8018,7 @@ def render_btc_regime_tab(mobile_view: Optional[bool] = None):
                             btc_ctx,
                             eff_btc_q,
                             chat_history=st.session_state["btc_qa_hist"],
+                            use_ai=_btc_use_ai,
                         )
                     except Exception as _btc_qa_err:
                         btc_ans = f"비트코인 분석 답변 생성 중 오류가 발생했습니다: {_btc_qa_err}"
@@ -7922,7 +8030,8 @@ def render_btc_regime_tab(mobile_view: Optional[bool] = None):
             if st.session_state.get("btc_qa_active_ans"):
                 st.markdown(
                     f"<div style='font-size:0.84rem; font-weight:700; color:#1E293B; background:#F8FAFC; padding:6px 12px; border-radius:6px; border:1px solid #CBD5E1; margin:4px 0 8px 0;'>"
-                    f"질문: <span style='color:#0284C7;'>[BTC-USD] {st.session_state['btc_qa_active_q']}</span>"
+                    f"질문: <span style='color:#0284C7;'>[BTC-USD] {st.session_state['btc_qa_active_q']}</span> "
+                    f"<span style='font-size:0.72rem; font-weight:700; color:#475569; background:#E2E8F0; padding:1px 6px; border-radius:4px; margin-left:4px;'>{_btc_engine_tag}</span>"
                     f"</div>",
                     unsafe_allow_html=True
                 )

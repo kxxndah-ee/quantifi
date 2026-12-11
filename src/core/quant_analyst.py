@@ -24,17 +24,22 @@ def generate_quant_expert_answer(
     question: str,
     api_key: Optional[str] = None,
     compare_stocks: Optional[List[Dict[str, Any]]] = None,
-    chat_history: Optional[List[Dict[str, str]]] = None
+    chat_history: Optional[List[Dict[str, str]]] = None,
+    use_ai: Optional[bool] = None,
 ) -> str:
     """
     Generates a professional quant expert explanation for a given stock (or multiple stocks) and question.
     Automatically detects multi-stock comparative questions (e.g., 'HLB와 삼성전자 중 오후에 상승 가능성이 더 높은 종목은?')
     and complex analytical requests, seamlessly developing on previous conversational context.
+    `use_ai`:
+      - False: Force pure built-in quant formula engine (skip Gemini API completely).
+      - True: Prefer Gemini AI analysis (falls back to built-in engine with notice if key is missing/failed).
+      - None: Auto (uses Gemini API if configured, otherwise built-in quant engine).
     """
     # 0. Check if this is a market/macro query without an explicit stock
     if stock_info and (stock_info.get("is_market_macro") or str(stock_info.get("code") or "").upper() == "MARKET"):
         cat = str(stock_info.get("market_macro_category") or detect_market_macro_intent(question).get("category", "general"))
-        return generate_market_macro_answer(question, category=cat, api_key=api_key, chat_history=chat_history)
+        return generate_market_macro_answer(question, category=cat, api_key=api_key, chat_history=chat_history, use_ai=use_ai)
 
     is_valid_stock = bool(stock_info and str(stock_info.get("code") or "").strip().isdigit())
     macro_intent = detect_market_macro_intent(question or "")
@@ -48,7 +53,7 @@ def generate_quant_expert_answer(
         matched_stocks = extract_all_stocks_from_query(question or "")
 
         if not is_valid_stock or (has_explicit_macro and not matched_stocks):
-            return generate_market_macro_answer(question, category=macro_intent.get("category", "general"), api_key=api_key, chat_history=chat_history)
+            return generate_market_macro_answer(question, category=macro_intent.get("category", "general"), api_key=api_key, chat_history=chat_history, use_ai=use_ai)
 
     stocks_list: List[Dict[str, Any]] = []
     if compare_stocks and len(compare_stocks) >= 2:
@@ -65,6 +70,11 @@ def generate_quant_expert_answer(
                     stocks_list.append(build_stock_quant_snapshot(mc))
         elif len(matched) == 1 and primary_code and matched[0]["code"] != primary_code and stock_info and _has_comparative_intent(question or ""):
             stocks_list = [stock_info, build_stock_quant_snapshot(matched[0]["code"])]
+
+    if use_ai is False:
+        if len(stocks_list) >= 2:
+            return _built_in_multi_stock_comparative_reasoning(stocks_list, question, chat_history=chat_history)
+        return _built_in_quant_reasoning(stock_info, question, chat_history=chat_history)
 
     key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
@@ -89,10 +99,16 @@ def generate_quant_expert_answer(
                 return _built_in_multi_stock_comparative_reasoning(stocks_list, question, fallback_notice=True, chat_history=chat_history)
             return _built_in_quant_reasoning(stock_info, question, fallback_notice=True, chat_history=chat_history)
 
-    if len(stocks_list) >= 2:
-        return _built_in_multi_stock_comparative_reasoning(stocks_list, question, chat_history=chat_history)
+    ai_missing_note = (
+        "\n\n*(※ 현재 'AI 활용 분석' 모드가 선택되었으나 `GEMINI_API_KEY`가 미설정되어 내장 퀀트 공식 엔진으로 대체 답변했습니다. "
+        "Streamlit Cloud `Settings > Secrets`에 `GEMINI_API_KEY`를 등록하면 외부 AI 분석이 즉시 활성화됩니다.)*"
+        if use_ai is True else ""
+    )
 
-    return _built_in_quant_reasoning(stock_info, question, chat_history=chat_history)
+    if len(stocks_list) >= 2:
+        return _built_in_multi_stock_comparative_reasoning(stocks_list, question, chat_history=chat_history) + ai_missing_note
+
+    return _built_in_quant_reasoning(stock_info, question, chat_history=chat_history) + ai_missing_note
 
 
 def _safe_to_float(v, default=0.0):
@@ -115,7 +131,7 @@ def _call_gemini_quant_expert(
 ) -> str:
     """Calls Gemini API via REST with quant persona and strict financial data grounding."""
     headers = {"Content-Type": "application/json"}
-    models_to_try = ["gemini-2.0-flash", "gemini-1.5-flash"]
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
 
     def _format_one_stock_context(s_info: Dict[str, Any], idx: int = 1) -> str:
         name = str(s_info.get("name") or "해당 종목")
@@ -2898,12 +2914,20 @@ def generate_market_macro_answer(
     question: str,
     category: str = "general",
     api_key: Optional[str] = None,
-    chat_history: Optional[List[Dict[str, str]]] = None
+    chat_history: Optional[List[Dict[str, str]]] = None,
+    use_ai: Optional[bool] = None,
 ) -> str:
     """
     Generates an expert quantitative market and macro analysis answer.
     Supports both Gemini GenAI and built-in offline quantitative reasoning.
     """
+    if use_ai is False:
+        return _built_in_market_macro_reasoning(
+            question,
+            category=category,
+            chat_history=chat_history
+        )
+
     key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
         try:
@@ -2929,11 +2953,17 @@ def generate_market_macro_answer(
                 chat_history=chat_history
             )
 
+    ai_missing_note = (
+        "\n\n*(※ 현재 'AI 활용 분석' 모드가 선택되었으나 `GEMINI_API_KEY`가 미설정되어 내장 퀀트 공식 엔진으로 대체 답변했습니다. "
+        "Streamlit Cloud `Settings > Secrets`에 `GEMINI_API_KEY`를 등록하면 외부 AI 분석이 즉시 활성화됩니다.)*"
+        if use_ai is True else ""
+    )
+
     return _built_in_market_macro_reasoning(
         question,
         category=category,
         chat_history=chat_history
-    )
+    ) + ai_missing_note
 
 
 def _call_gemini_market_macro(
@@ -2943,7 +2973,7 @@ def _call_gemini_market_macro(
     chat_history: Optional[List[Dict[str, str]]] = None
 ) -> str:
     headers = {"Content-Type": "application/json"}
-    models_to_try = ["gemini-2.0-flash", "gemini-1.5-flash"]
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
 
     dom_summary = fetch_domestic_indices_summary()
     us_summary = fetch_us_market_summary()

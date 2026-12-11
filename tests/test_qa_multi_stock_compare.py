@@ -156,6 +156,48 @@ class TestQAMultiStockComparison(unittest.TestCase):
             content = f.read()
         self.assertIn("has_active_stock=_has_active_qa_stock", content)
         self.assertIn("_target_codes_to_store = list(dict.fromkeys([resolved_code] + matched_codes))", content)
+        self.assertIn('key="btn_qa_engine_quant"', content)
+        self.assertIn('key="btn_qa_engine_ai"', content)
+        self.assertIn('key="btn_btc_qa_engine_quant"', content)
+        self.assertIn('key="btn_btc_qa_engine_ai"', content)
+
+    def test_qa_use_ai_toggle_behavior(self):
+        from unittest.mock import patch
+        s1 = {
+            "code": "000660",
+            "name": "SK하이닉스",
+            "market": "KOSPI",
+            "sector": "반도체",
+            "close": 180000.0,
+            "prev_close": 192000.0,
+            "open": 182000.0,
+            "high": 184000.0,
+            "low": 178500.0,
+            "change_pct": -6.25,
+            "volume": 5000000,
+            "score": 62.0,
+            "label": "중립",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 2.1,
+            "rsi": 38.0,
+            "ma_status": "단기 조정",
+            "breakdown": {"rsi_val": 38.0, "vol_ratio": 2.1, "ma_status": "단기 조정"},
+        }
+        # use_ai=False must never call Gemini even when api_key is passed
+        with patch("src.core.quant_analyst._call_gemini_quant_expert") as mock_gem:
+            ans_quant = generate_quant_expert_answer(
+                s1, "내일 반등할까?", api_key="FAKE_KEY_1234567890", use_ai=False
+            )
+            mock_gem.assert_not_called()
+            self.assertIn("SK하이닉스", ans_quant)
+            self.assertNotIn("GEMINI_API_KEY", ans_quant)
+
+        # use_ai=True without key falls back cleanly with helpful notice
+        ans_ai_nokey = generate_quant_expert_answer(
+            s1, "내일 반등할까?", api_key="", use_ai=True
+        )
+        self.assertIn("GEMINI_API_KEY", ans_ai_nokey)
 
 
 if __name__ == "__main__":

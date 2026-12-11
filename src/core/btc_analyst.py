@@ -242,7 +242,7 @@ def _call_gemini_btc_expert(
     chat_history: Optional[List[Dict[str, str]]] = None,
 ) -> str:
     headers = {"Content-Type": "application/json"}
-    models_to_try = ["gemini-2.0-flash", "gemini-1.5-flash"]
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
 
     false_bull_note = (
         "주의(필수 반영): 현재 HMM 원시 상태는 Bull(1)로 출력되지만, 가격이 200일선 아래로 크게 이탈한 상태에서 "
@@ -564,11 +564,18 @@ def generate_btc_expert_answer(
     question: str,
     api_key: Optional[str] = None,
     chat_history: Optional[List[Dict[str, str]]] = None,
+    use_ai: Optional[bool] = None,
 ) -> str:
     """
     Main entry point for Bitcoin Top-Tier Analyst Q&A.
-    Uses Gemini API when configured, falling back seamlessly to the built-in quant engine.
+    `use_ai`:
+      - False: Pure built-in Bitcoin quant formula & cycle engine (skip Gemini API).
+      - True: Prefer Gemini AI analysis (falls back to built-in engine with notice if key is missing/failed).
+      - None: Auto (uses Gemini API if configured, otherwise built-in quant engine).
     """
+    if use_ai is False:
+        return _built_in_btc_expert_reasoning(btc_ctx, question, chat_history=chat_history)
+
     key = api_key if api_key is not None else (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
     if key is None:
         try:
@@ -583,4 +590,10 @@ def generate_btc_expert_answer(
         except Exception as e:
             logger.warning(f"Gemini BTC expert call failed, using built-in engine: {e}")
 
-    return _built_in_btc_expert_reasoning(btc_ctx, question, chat_history=chat_history)
+    ai_missing_note = (
+        "\n\n*(※ 현재 'AI 활용 분석' 모드가 선택되었으나 `GEMINI_API_KEY`가 미설정되어 내장 비트코인 퀀트 공식 엔진으로 대체 답변했습니다. "
+        "Streamlit Cloud `Settings > Secrets`에 `GEMINI_API_KEY`를 등록하면 외부 AI 분석이 즉시 활성화됩니다.)*"
+        if use_ai is True else ""
+    )
+
+    return _built_in_btc_expert_reasoning(btc_ctx, question, chat_history=chat_history) + ai_missing_note
