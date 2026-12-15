@@ -2503,6 +2503,63 @@ def extract_selected_rows_from_grid(
     return merged_rows, clicked_name_row
 
 
+_SCREENER_MULTI_UPSIDE_Q = "선택 종목 중 현시각 이후 가장 상승률이 높은 종목은?"
+
+
+def sync_screener_selection_to_qa_state(
+    session_state: Any,
+    selected_codes: List[str],
+    max_compare: int = 8,
+) -> bool:
+    """
+    Synchronizes Screener table row selection (0, 1, or 2+ stocks) into Q&A console state.
+    - When 2+ stocks are selected: sets multi-stock comparison (`qa_compared_codes`) and
+      auto-activates the question asking which selected stock has the highest expected
+      intraday upside from the current time (`_SCREENER_MULTI_UPSIDE_Q`).
+    - When 1 stock is selected: switches cleanly back to single-stock upside analysis.
+    - When 0 stocks are selected: resets the sync signature without clobbering manual Q&A.
+    Returns True if Q&A state was updated due to a changed selection, False otherwise.
+    """
+    norm_codes: List[str] = []
+    for raw_c in (selected_codes or []):
+        c_str = str(raw_c or "").strip()
+        if not c_str:
+            continue
+        c_norm = c_str.zfill(6) if c_str.isdigit() else c_str
+        if c_norm not in norm_codes:
+            norm_codes.append(c_norm)
+        if len(norm_codes) >= max_compare:
+            break
+
+    if not norm_codes:
+        session_state["_pc_last_synced_sc_sig"] = ()
+        session_state["_pc_last_synced_sc_code"] = ""
+        return False
+
+    sel_sig = tuple(norm_codes)
+    if session_state.get("_pc_last_synced_sc_sig") == sel_sig:
+        return False
+
+    session_state["_pc_last_synced_sc_sig"] = sel_sig
+    primary_code = norm_codes[0]
+    session_state["_pc_last_synced_sc_code"] = primary_code
+    session_state["qa_console_target_code"] = primary_code
+    session_state["qa_view_mode"] = "stock"
+    session_state["qa_has_active_result"] = True
+
+    if len(norm_codes) >= 2:
+        session_state["qa_compared_codes"] = list(norm_codes)
+        for c_code in norm_codes:
+            session_state[f"qa_active_q_{c_code}"] = _SCREENER_MULTI_UPSIDE_Q
+            session_state.pop(f"qa_active_ans_{c_code}", None)
+    else:
+        session_state["qa_compared_codes"] = []
+        session_state[f"qa_active_q_{primary_code}"] = "upside"
+        session_state.pop(f"qa_active_ans_{primary_code}", None)
+
+    return True
+
+
 def check_app_access() -> bool:
     """
     Enforces restricted access gate so only the authorized owner can view or use the dashboard.
@@ -3479,25 +3536,41 @@ def get_stock_factsheet_payload(code: str) -> Dict[str, Any]:
     return payload
 
 
-def render_quant_analyst_qa_box(stock_row, key_suffix=""):
+def render_quant_analyst_qa_box(stock_row, key_suffix="", compare_stocks: Optional[List[Dict[str, Any]]] = None):
     stock_dict = stock_row.to_dict() if hasattr(stock_row, "to_dict") else dict(stock_row)
     raw_code = str(stock_dict.get("code") or "000000").strip()
     code = raw_code.zfill(6) if raw_code.isdigit() else raw_code
     stock_dict["code"] = code
     name = str(stock_dict.get("name") or "종목")
 
-    active_q_key = f"quant_active_q_{code}_{key_suffix}"
-    active_ans_key = f"quant_active_ans_{code}_{key_suffix}"
-    cache_key = f"quant_cache_{code}"
-    hist_key = f"quant_hist_{code}_{key_suffix}"
-    price_sig_key = f"quant_price_sig_{code}_{key_suffix}"
+    norm_compare: List[Dict[str, Any]] = []
+    if compare_stocks and len(compare_stocks) >= 2:
+        for _cs in compare_stocks:
+            _csd = _cs.to_dict() if hasattr(_cs, "to_dict") else dict(_cs)
+            _rc = str(_csd.get("code") or "").strip()
+            if _rc:
+                _csd["code"] = _rc.zfill(6) if _rc.isdigit() else _rc
+                norm_compare.append(_csd)
+    is_multi_box = len(norm_compare) >= 2
+    comp_sig = "_".join(c["code"] for c in norm_compare) if is_multi_box else ""
+    box_id = f"multi_{comp_sig}_{key_suffix}" if is_multi_box else f"{code}_{key_suffix}"
+
+    active_q_key = f"quant_active_q_{box_id}"
+    active_ans_key = f"quant_active_ans_{box_id}"
+    cache_key = f"quant_cache_{box_id}" if is_multi_box else f"quant_cache_{code}"
+    hist_key = f"quant_hist_{box_id}"
+    price_sig_key = f"quant_price_sig_{box_id}"
 
     if cache_key not in st.session_state:
         st.session_state[cache_key] = {}
     if hist_key not in st.session_state:
         st.session_state[hist_key] = []
 
-    curr_price_sig = f"{round(float(stock_dict.get('close') or 0.0))}_{stock_dict.get('strategy_tag', '')}"
+    curr_price_sig = (
+        f"{comp_sig}_{round(float(stock_dict.get('close') or 0.0))}"
+        if is_multi_box
+        else f"{round(float(stock_dict.get('close') or 0.0))}_{stock_dict.get('strategy_tag', '')}"
+    )
     if st.session_state.get(price_sig_key) != curr_price_sig:
         st.session_state[price_sig_key] = curr_price_sig
         st.session_state[cache_key] = {}
@@ -3505,8 +3578,8 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
 
     quick_queries = {
         "upside": {
-            "label": "현시각 이후 예상 상승률",
-            "q": "현시각 이후 예상 상승률"
+            "label": "선택 종목 상승률 1위" if is_multi_box else "현시각 이후 예상 상승률",
+            "q": _SCREENER_MULTI_UPSIDE_Q if is_multi_box else "현시각 이후 예상 상승률"
         },
         "buy": {
             "label": "지금 사도 되나요?",
@@ -3530,7 +3603,9 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
         }
     }
 
-    # Initial answer or synced answer initialization (Default: 현시각 이후 예상 상승률)
+    _box_use_ai = (st.session_state.get("qa_answer_engine", "quant") == "ai")
+
+    # Initial answer or synced answer initialization (Default: 현시각 이후 예상 상승률 / 다종목 상승률 1위 비교)
     if active_q_key not in st.session_state or active_ans_key not in st.session_state:
         target_label = st.session_state.get(active_q_key, quick_queries["upside"]["label"])
         target_prompt = None
@@ -3546,7 +3621,13 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
             cur_ans = st.session_state[cache_key][target_prompt]
         else:
             try:
-                cur_ans = generate_quant_expert_answer(stock_dict, target_prompt, chat_history=st.session_state.get(hist_key, []))
+                cur_ans = generate_quant_expert_answer(
+                    stock_dict,
+                    target_prompt,
+                    compare_stocks=norm_compare if is_multi_box else None,
+                    chat_history=st.session_state.get(hist_key, []),
+                    use_ai=_box_use_ai,
+                )
             except Exception as _e:
                 cur_ans = f"분석 리포트 생성 중 일시적인 오류가 발생했습니다: {_e}"
             st.session_state[cache_key][target_prompt] = cur_ans
@@ -3636,7 +3717,13 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
             else:
                 with st.spinner(f"AI 퀀트 수석 애널리스트가 '{clicked_label}' 항목을 정밀 분석 중입니다..."):
                     try:
-                        new_ans = generate_quant_expert_answer(stock_dict, clicked_prompt, chat_history=st.session_state.get(hist_key, []))
+                        new_ans = generate_quant_expert_answer(
+                            stock_dict,
+                            clicked_prompt,
+                            compare_stocks=norm_compare if is_multi_box else None,
+                            chat_history=st.session_state.get(hist_key, []),
+                            use_ai=_box_use_ai,
+                        )
                     except Exception as _e:
                         new_ans = f"분석 답변 생성 중 오류가 발생했습니다: {_e}"
                     st.session_state[cache_key][clicked_prompt] = new_ans
@@ -3678,7 +3765,13 @@ def render_quant_analyst_qa_box(stock_row, key_suffix=""):
                 c_prompt = re.sub(r"^(\[[^\]]+\]\s*)+", "", c_prompt).strip()
                 with st.spinner("퀀트 전문가 답변 생성 중..."):
                     try:
-                        ans = generate_quant_expert_answer(stock_dict, c_prompt, chat_history=st.session_state.get(hist_key, []))
+                        ans = generate_quant_expert_answer(
+                            stock_dict,
+                            c_prompt,
+                            compare_stocks=norm_compare if is_multi_box else None,
+                            chat_history=st.session_state.get(hist_key, []),
+                            use_ai=_box_use_ai,
+                        )
                     except Exception as _e:
                         ans = f"분석 답변 생성 중 오류가 발생했습니다: {_e}"
                 st.session_state[active_q_key] = f"직접 질문: {c_prompt}"
@@ -4228,6 +4321,18 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                 )
                 matched_codes = [str(c).strip().zfill(6) for c in parsed.get("codes", [parsed["code"]]) if str(c).strip()]
                 matched_codes = list(dict.fromkeys(matched_codes))
+                _active_compared = [
+                    str(c).strip().zfill(6)
+                    for c in st.session_state.get("qa_compared_codes", [])
+                    if str(c).strip()
+                ]
+                if (
+                    len(matched_codes) < 2
+                    and len(_active_compared) >= 2
+                    and not parsed.get("is_market_macro")
+                    and parsed.get("matched_by") in ("context", "recommend")
+                ):
+                    matched_codes = list(dict.fromkeys(_active_compared))
                 eff_question = parsed["question"]
                 is_stock_only = parsed["is_stock_only"]
 
@@ -4415,35 +4520,49 @@ def render_analyst_factsheet_and_qa_tab(compact_split: bool = False):
                     disp_title = f"[{name} ({code})] {clean_choice_str}"
             q_ans = st.session_state.get(qa_active_ans_key, "")
             if not q_ans and clean_choice_str:
-                parsed_q = extract_stock_and_question_from_query(
-                    clean_choice_str,
-                    current_code=code,
-                    fallback_top_code=def_top_code,
-                    has_active_stock=True,
-                )
-                q_codes = [str(c).strip().zfill(6) for c in parsed_q.get("codes", [parsed_q["code"]]) if str(c).strip()]
-                if len(q_codes) < 2 and len(compared_codes) >= 2:
-                    q_codes = [str(c).strip().zfill(6) for c in compared_codes if str(c).strip()]
-                q_codes = list(dict.fromkeys(q_codes))
-                if len(q_codes) >= 2:
-                    c_payloads = [get_stock_factsheet_payload(c) for c in q_codes]
-                    ranked_c = rank_stocks_for_intraday_upside(c_payloads, question=parsed_q["question"])
-                    ranked_c_payloads = [m["raw_stock"] for m in ranked_c] if ranked_c else c_payloads
-                    q_ans = generate_quant_expert_answer(
-                        ranked_c_payloads[0],
-                        parsed_q["question"],
-                        compare_stocks=ranked_c_payloads,
-                        chat_history=st.session_state.get(qa_hist_key, []),
-                        use_ai=_qa_use_ai,
+                if len(compared_codes) >= 2 and clean_choice_str == _SCREENER_MULTI_UPSIDE_Q:
+                    q_codes = list(dict.fromkeys(
+                        str(c).strip().zfill(6) for c in compared_codes if str(c).strip()
+                    ))
+                    eff_cmp_q = _SCREENER_MULTI_UPSIDE_Q
+                else:
+                    parsed_q = extract_stock_and_question_from_query(
+                        clean_choice_str,
+                        current_code=code,
+                        fallback_top_code=def_top_code,
+                        has_active_stock=True,
                     )
+                    q_codes = [str(c).strip().zfill(6) for c in parsed_q.get("codes", [parsed_q["code"]]) if str(c).strip()]
+                    if len(q_codes) < 2 and len(compared_codes) >= 2:
+                        q_codes = [str(c).strip().zfill(6) for c in compared_codes if str(c).strip()]
+                        eff_cmp_q = clean_choice_str
+                    else:
+                        eff_cmp_q = parsed_q["question"]
+                    q_codes = list(dict.fromkeys(q_codes))
+
+                if len(q_codes) >= 2:
+                    with st.spinner(f"수석 애널리스트가 선택된 {len(q_codes)}개 종목 중 현시각 이후 예상 상승률 1위를 비교 분석 중입니다..."):
+                        c_payloads = [get_stock_factsheet_payload(c) for c in q_codes]
+                        ranked_c = rank_stocks_for_intraday_upside(c_payloads, question=eff_cmp_q)
+                        ranked_c_payloads = [m["raw_stock"] for m in ranked_c] if ranked_c else c_payloads
+                        q_ans = generate_quant_expert_answer(
+                            ranked_c_payloads[0],
+                            eff_cmp_q,
+                            compare_stocks=ranked_c_payloads,
+                            chat_history=st.session_state.get(qa_hist_key, []),
+                            use_ai=_qa_use_ai,
+                        )
+                    for _cc in q_codes:
+                        st.session_state[f"qa_active_q_{_cc}"] = curr_choice
+                        st.session_state[f"qa_active_ans_{_cc}"] = q_ans
                 else:
                     q_ans = generate_quant_expert_answer(
                         payload,
-                        parsed_q["question"],
+                        eff_cmp_q,
                         chat_history=st.session_state.get(qa_hist_key, []),
                         use_ai=_qa_use_ai,
                     )
-                st.session_state[qa_active_ans_key] = q_ans
+                    st.session_state[qa_active_ans_key] = q_ans
 
         if st.session_state.get(qa_hist_key) and len(st.session_state[qa_hist_key]) > 0:
             last_h = st.session_state[qa_hist_key][-1]
@@ -6244,23 +6363,23 @@ with _tab1_screener_ctx:
                     sel_sc_code = target_sc_name.split("(")[-1].split(")")[0].strip() if "(" in target_sc_name else ""
                     matched_sc = sel_sc_df_ordered[sel_sc_df_ordered["code"] == sel_sc_code]
                     sel_sc = matched_sc.iloc[0] if not matched_sc.empty else sel_sc_df_ordered.iloc[0]
+                    _sc_compare_records = sel_sc_df_ordered.head(8).to_dict("records")
                 else:
                     sel_sc = df_sc_disp.iloc[sel_sc_rows[0]]
+                    _sc_compare_records = None
 
                 st.session_state["qa_selected_stock_code"] = sel_sc["code"]
                 if not is_mobile_client:
-                    _qa_sync_row = (
-                        df_sc_disp.iloc[clicked_sc_name_row]
-                        if (clicked_sc_name_row is not None and 0 <= clicked_sc_name_row < len(df_sc_disp))
-                        else sel_sc
-                    )
-                    _sel_sc_code_norm = str(_qa_sync_row["code"]).strip().zfill(6)
-                    if st.session_state.get("_pc_last_synced_sc_code") != _sel_sc_code_norm:
-                        st.session_state["_pc_last_synced_sc_code"] = _sel_sc_code_norm
-                        st.session_state["qa_console_target_code"] = _sel_sc_code_norm
-                        st.session_state["qa_view_mode"] = "stock"
-                        st.session_state["qa_compared_codes"] = []
-                        st.session_state["qa_has_active_result"] = True
+                    if len(sel_sc_rows) >= 2:
+                        _sync_sc_codes = sel_sc_df_ordered["code"].tolist()
+                    else:
+                        _qa_sync_row = (
+                            df_sc_disp.iloc[clicked_sc_name_row]
+                            if (clicked_sc_name_row is not None and 0 <= clicked_sc_name_row < len(df_sc_disp))
+                            else sel_sc
+                        )
+                        _sync_sc_codes = [str(_qa_sync_row["code"]).strip().zfill(6)]
+                    sync_screener_selection_to_qa_state(st.session_state, _sync_sc_codes)
                 st.markdown(f"### 선택 후보 종목 정밀 진단: **{sel_sc['name']}** (`{sel_sc['code']}`)")
 
                 # 1. Detailed Selection Reason & Fact Check Box
@@ -6419,7 +6538,9 @@ with _tab1_screener_ctx:
 
                 if is_mobile_client:
                     st.markdown("---")
-                    render_quant_analyst_qa_box(sel_sc, key_suffix="insp")
+                    render_quant_analyst_qa_box(sel_sc, key_suffix="insp", compare_stocks=_sc_compare_records)
+            elif not is_mobile_client:
+                sync_screener_selection_to_qa_state(st.session_state, [])
 
         # -------------------------------------------------
         # Screener View B: Paginated Cards View

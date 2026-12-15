@@ -159,14 +159,18 @@ def _call_gemini_quant_expert(
         inds = s_info.get("indicators") or {}
         m20 = _safe_to_float(inds.get("ma20"), 0.0)
         ma_pos_desc = "20일선 하회 (단기 조정/하락)" if (m20 > 0 and close < m20) else "20일선 상회 (지지 유지)"
+        dyn_info = calculate_intraday_dynamic_upside(s_info)
+        open_pct_v = _safe_to_float(s_info.get("open_pct"), change_pct)
+        high_pct_v = _safe_to_float(s_info.get("high_pct"), change_pct)
+        low_pct_v = _safe_to_float(s_info.get("low_pct"), change_pct)
         return (
             f"[종목 {idx} 퀀트 팩트시트: {name} ({code}, {market})]\n"
-            f"- 소속 업종: {sector} | 현재가: {close:,.0f}원 ({change_pct:+.2f}%)\n"
+            f"- 소속 업종: {sector} | 현재가: {close:,.0f}원 ({change_pct:+.2f}% | 시 {open_pct_v:+.2f}% · 고 {high_pct_v:+.2f}% · 저 {low_pct_v:+.2f}%)\n"
             f"- 퀀트 스코어: {score:.1f}점 / 100점 ({label}) | 발굴 전략: {strategy}\n"
             f"- 전일대비 거래량 배수: {vol_ratio:.2f}배 | RSI(14): {rsi:.1f} | 이평선: {ma_status} ({ma_pos_desc})\n"
             f"- 최근 20일 고점 대비 낙폭: {dd20:.1f}%\n"
             f"- 목표 익절가: {tp_price:,.0f}원 (+{tp_pct:.1f}%) | 손절 기준가: {sl_price:,.0f}원 (-{sl_pct:.1f}%)\n"
-            f"- 현시각 실시간 동적 추가 상승 룸: +{calculate_intraday_dynamic_upside(s_info)['room']:.1f}% (단기 타겟가 {calculate_intraday_dynamic_upside(s_info)['target_price']:,.0f}원)\n"
+            f"- 현시각 이후 실시간 예상 추가 상승률: +{dyn_info['room']:.1f}% (단기 타겟가 {dyn_info['target_price']:,.0f}원)\n"
             f"- 핵심 근거: {reason_core} | 체결 원칙: {rule_note}\n"
         )
 
@@ -203,8 +207,10 @@ def _call_gemini_quant_expert(
         compared_labels = ", ".join(f"{s.get('name', s.get('code', ''))}({s.get('code', '')})" for s in compare_stocks)
         compare_directive = (
             f"\n\n[복수 종목 비교 분석 필수 지침]: 비교 대상 종목은 총 {len(compare_stocks)}개({compared_labels})입니다. "
-            "반드시 제공된 모든 종목을 누락 없이 1:1 대조 비교 표(현재가·등락률·예상 상승률·퀀트 스코어·거래량비·RSI·목표가/손절가)와 "
-            "종목별 개별 매매 전략으로 모두 분석하고, 최종 우위 1위 종목과 그 근거를 명확히 판정하십시오. 절대로 한 종목만 분석하지 마십시오."
+            "사용자가 선택 종목 중 '현시각 이후 가장 상승률이 높은 종목'을 묻고 있으므로, "
+            "반드시 답변 첫 줄('> **[수석 애널리스트 핵심 직답]**: ...')에서 현시각 이후 예상 추가 상승률이 가장 높은 최종 1위 종목명(코드), 예상 추가 상승률(%), 단기 타겟가, 2위와의 격차를 즉시 단정적으로 직답하십시오. "
+            "이어서 제공된 모든 종목을 누락 없이 1:1 대조 비교 표(순위·현재가·등락률·현시각 이후 예상 상승률·퀀트 스코어·거래량비·RSI·목표가/손절가)와 "
+            "종목별 개별 매매 전략으로 모두 분석하십시오. 절대로 한 종목만 분석하지 마십시오."
         )
     else:
         context_data = _format_one_stock_context(stock_info, 1)
@@ -245,7 +251,7 @@ def _call_gemini_quant_expert(
         ],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 1600 if is_multi_compare else 1000
+            "maxOutputTokens": 2400 if is_multi_compare else 1400
         }
     }
 

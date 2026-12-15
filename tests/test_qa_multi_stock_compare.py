@@ -160,6 +160,131 @@ class TestQAMultiStockComparison(unittest.TestCase):
         self.assertIn('key="btn_qa_engine_ai"', content)
         self.assertIn('key="btn_btc_qa_engine_quant"', content)
         self.assertIn('key="btn_btc_qa_engine_ai"', content)
+        self.assertIn("sync_screener_selection_to_qa_state(", content)
+        self.assertIn("_SCREENER_MULTI_UPSIDE_Q", content)
+
+    def test_screener_multi_select_sync_sets_upside_comparison_question(self):
+        import ast
+
+        app_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            src = f.read()
+
+        tree = ast.parse(src)
+        ns = {"Any": object, "List": list}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id == "_SCREENER_MULTI_UPSIDE_Q":
+                        exec(compile(ast.Module(body=[node], type_ignores=[]), app_path, "exec"), ns)
+            elif isinstance(node, ast.FunctionDef) and node.name == "sync_screener_selection_to_qa_state":
+                exec(compile(ast.Module(body=[node], type_ignores=[]), app_path, "exec"), ns)
+
+        sync_fn = ns["sync_screener_selection_to_qa_state"]
+        multi_q = ns["_SCREENER_MULTI_UPSIDE_Q"]
+        self.assertIn("현시각 이후", multi_q)
+        self.assertIn("상승률", multi_q)
+
+        state = {}
+        # 1) Select 1 stock -> single-stock mode
+        self.assertTrue(sync_fn(state, ["005930"]))
+        self.assertEqual(state["qa_console_target_code"], "005930")
+        self.assertEqual(state["qa_compared_codes"], [])
+        self.assertEqual(state["qa_active_q_005930"], "upside")
+        self.assertTrue(state["qa_has_active_result"])
+
+        # 2) Select 2 stocks -> multi-stock comparison with highest upside question
+        state["qa_active_ans_005930"] = "stale single answer"
+        self.assertTrue(sync_fn(state, ["000660", "005930"]))
+        self.assertEqual(state["qa_console_target_code"], "000660")
+        self.assertEqual(state["qa_compared_codes"], ["000660", "005930"])
+        self.assertEqual(state["qa_active_q_000660"], multi_q)
+        self.assertEqual(state["qa_active_q_005930"], multi_q)
+        self.assertNotIn("qa_active_ans_005930", state)
+        self.assertTrue(state["qa_has_active_result"])
+
+        # 3) Same 2 stocks on next rerun -> idempotent (does NOT wipe cached answer or card switch)
+        state["qa_active_ans_000660"] = "computed multi answer"
+        state["qa_console_target_code"] = "005930"
+        self.assertFalse(sync_fn(state, ["000660", "005930"]))
+        self.assertEqual(state["qa_active_ans_000660"], "computed multi answer")
+        self.assertEqual(state["qa_console_target_code"], "005930")
+
+        # 4) Add a 3rd stock -> updates comparison to all 3 stocks
+        self.assertTrue(sync_fn(state, ["000660", "005930", "035420"]))
+        self.assertEqual(state["qa_compared_codes"], ["000660", "005930", "035420"])
+        self.assertNotIn("qa_active_ans_000660", state)
+        self.assertEqual(state["qa_active_q_035420"], multi_q)
+
+        # 5) Back down to 1 stock -> resets to single-stock upside
+        self.assertTrue(sync_fn(state, ["000660"]))
+        self.assertEqual(state["qa_compared_codes"], [])
+        self.assertEqual(state["qa_active_q_000660"], "upside")
+
+        # 6) Unselect all -> clears sync signature without wiping qa_has_active_result
+        self.assertFalse(sync_fn(state, []))
+        self.assertEqual(state["_pc_last_synced_sc_sig"], ())
+        self.assertTrue(state["qa_has_active_result"])
+
+    def test_multi_stock_upside_answer_for_screener_selection(self):
+        s_high = {
+            "code": "290270",
+            "name": "휴네시온",
+            "market": "KOSDAQ",
+            "sector": "소프트웨어",
+            "close": 3955.0,
+            "prev_close": 3325.0,
+            "open": 3580.0,
+            "high": 4320.0,
+            "low": 3550.0,
+            "change_pct": 18.95,
+            "open_pct": 7.67,
+            "high_pct": 29.92,
+            "low_pct": 6.77,
+            "volume": 3000000,
+            "score": 97.0,
+            "label": "초강세(급등주도)",
+            "tp_pct": 5.0,
+            "sl_pct": 2.5,
+            "vol_ratio": 10.2,
+            "rsi": 72.0,
+            "ma_status": "정배열",
+            "breakdown": {"rsi_val": 72.0, "vol_ratio": 10.2, "ma_status": "정배열"},
+        }
+        s_low = {
+            "code": "042000",
+            "name": "카페24",
+            "market": "KOSDAQ",
+            "sector": "소프트웨어",
+            "close": 19410.0,
+            "prev_close": 17030.0,
+            "open": 18840.0,
+            "high": 19510.0,
+            "low": 17560.0,
+            "change_pct": 13.98,
+            "open_pct": 10.63,
+            "high_pct": 14.56,
+            "low_pct": 3.11,
+            "volume": 600000,
+            "score": 80.0,
+            "label": "강세(당일단타)",
+            "tp_pct": 3.0,
+            "sl_pct": 2.0,
+            "vol_ratio": 1.9,
+            "rsi": 66.0,
+            "ma_status": "단기골든",
+            "breakdown": {"rsi_val": 66.0, "vol_ratio": 1.9, "ma_status": "단기골든"},
+        }
+        ans = generate_quant_expert_answer(
+            s_high,
+            "선택 종목 중 현시각 이후 가장 상승률이 높은 종목은?",
+            compare_stocks=[s_high, s_low],
+            use_ai=False,
+        )
+        self.assertIn("선택 종목 중 당일 현시각 이후 가장 많이 오를 것으로 예상되는 1위 종목", ans)
+        self.assertIn("휴네시온", ans)
+        self.assertIn("카페24", ans)
+        self.assertIn("당일 예상 상승률 (현시각 이후)", ans)
 
     def test_qa_use_ai_toggle_behavior(self):
         from unittest.mock import patch
