@@ -2599,6 +2599,11 @@ def check_app_access() -> bool:
         c1, c2, c3 = st.columns([1, 1.8, 1])
         with c2:
             with st.form("auth_login_form", clear_on_submit=False):
+                st.markdown(
+                    '<div style="text-align:center; font-size:1.7rem; font-weight:800; color:#0F172A; '
+                    'letter-spacing:-0.5px; margin:4px 0 14px 0;">Quantifi</div>',
+                    unsafe_allow_html=True,
+                )
                 entered_pw = st.text_input(
                     "접속 비밀번호",
                     type="password",
