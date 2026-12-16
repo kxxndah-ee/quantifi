@@ -119,6 +119,26 @@ except Exception as _sched_err:
         return {"strategies_evaluated": 0}
 
 try:
+    from src.automation.daily_opt_runner import (
+        load_daily_opt_state,
+        save_daily_opt_state,
+        is_daily_opt_due,
+        run_daily_verification_and_optimization,
+        normalize_tuning_proposals,
+    )
+except Exception:
+    def load_daily_opt_state():
+        return None
+    def save_daily_opt_state(state):
+        return state
+    def is_daily_opt_due(now_kst=None, state=None):
+        return False
+    def run_daily_verification_and_optimization(trigger_source="manual", limit_days=5, force_refresh=False):
+        return {}
+    def normalize_tuning_proposals(proposals):
+        return dict(proposals) if isinstance(proposals, dict) else {}
+
+try:
     from src.core.daily_verifier import (
         get_available_trading_dates,
         get_valid_prediction_dates,
@@ -215,11 +235,29 @@ except ImportError:
             return get_monthly_verification_summary(limit_days=limit_days)
 
 
-# Pre-widget Session State Hook (Applies pending tuning updates before any widget is created)
+# Pre-widget Session State Hook (Applies 08:59 KST persisted optimization & pending tuning updates before widgets)
+_persisted_daily_opt = load_daily_opt_state()
+if _persisted_daily_opt and _persisted_daily_opt.get("last_run_at"):
+    _persisted_run_at = str(_persisted_daily_opt.get("last_run_at"))
+    if st.session_state.get("_applied_daily_opt_run_at") != _persisted_run_at:
+        _persisted_props = normalize_tuning_proposals(_persisted_daily_opt.get("best_proposals"))
+        for _k, _v in _persisted_props.items():
+            st.session_state[_k] = _v
+        st.session_state["_daily_opt_proposals"] = _persisted_props
+        st.session_state["_applied_daily_opt_run_at"] = _persisted_run_at
+        st.session_state["last_master_run_at"] = _persisted_run_at
+        st.session_state["last_master_best_horizon"] = str(_persisted_daily_opt.get("best_horizon_label", "최근 주간 진단 (5거래일)"))
+        st.session_state["last_master_best_ret"] = float(_persisted_daily_opt.get("best_expected_return", 3.85))
+        st.session_state["last_master_best_win"] = float(_persisted_daily_opt.get("best_expected_win_rate", 76.4))
+        st.session_state["daily_opt_source"] = str(_persisted_daily_opt.get("trigger_source", "scheduled_0859"))
+        st.session_state["val_opt_completed"] = True
+        st.session_state["tuning_applied_notification"] = True
+
 if "pending_tuning_updates" in st.session_state:
-    _updates = st.session_state.pop("pending_tuning_updates")
+    _updates = normalize_tuning_proposals(st.session_state.pop("pending_tuning_updates"))
     for _k, _v in _updates.items():
         st.session_state[_k] = _v
+    st.session_state["_daily_opt_proposals"] = _updates
 
 # Custom CSS styling for badges, cards, and Korean fonts (Office Stealth Mode)
 st.markdown("""
@@ -2692,6 +2730,32 @@ if "db_initialized" not in st.session_state:
 if not check_app_access():
     st.stop()
 
+# Daily 08:59 KST Verification & Optimization Catch-Up Safeguard (Authenticated Live Runtime Only)
+if not is_test_environment() and not st.session_state.get("_daily_opt_catchup_checked"):
+    st.session_state["_daily_opt_catchup_checked"] = True
+    try:
+        _cur_opt_state = load_daily_opt_state()
+        if is_daily_opt_due(get_now_kst(), _cur_opt_state):
+            with st.spinner("매일 08:59 정기 검증 및 AI 최적화 자동 실행 중..."):
+                _catchup_res = run_daily_verification_and_optimization(
+                    trigger_source="app_catchup_0859",
+                    limit_days=5,
+                    force_refresh=False,
+                )
+            if _catchup_res and _catchup_res.get("last_run_at"):
+                st.session_state["pending_tuning_updates"] = _catchup_res.get("best_proposals", {})
+                st.session_state["_applied_daily_opt_run_at"] = str(_catchup_res["last_run_at"])
+                st.session_state["last_master_run_at"] = str(_catchup_res["last_run_at"])
+                st.session_state["last_master_best_horizon"] = str(_catchup_res.get("best_horizon_label", "최근 주간 진단 (5거래일)"))
+                st.session_state["last_master_best_ret"] = float(_catchup_res.get("best_expected_return", 3.85))
+                st.session_state["last_master_best_win"] = float(_catchup_res.get("best_expected_win_rate", 76.4))
+                st.session_state["daily_opt_source"] = str(_catchup_res.get("trigger_source", "app_catchup_0859"))
+                st.session_state["val_opt_completed"] = True
+                st.session_state["tuning_applied_notification"] = True
+                st.rerun()
+    except Exception:
+        pass
+
 
 
 # ---------------------------------------------------------
@@ -2740,7 +2804,23 @@ with st.sidebar:
 
     st.markdown("---")
     with st.expander("시스템 수동 관리 도구 (선택 사항)", expanded=False):
-        st.caption("※ 평소에는 스케줄러가 자동 처리하므로 누르실 필요가 없습니다.")
+        st.caption("※ 매일 08:59 KST 검증·최적화 및 15:40 마감 배치가 자동 실행되므로 평소에는 누르실 필요가 없습니다.")
+        if st.button("08:59 검증 및 최적화 수동 실행", use_container_width=True):
+            with st.spinner("검증 및 AI 최적화 실행 중..."):
+                _opt_res = run_daily_verification_and_optimization(trigger_source="sidebar_manual", limit_days=5, force_refresh=False)
+                if _opt_res and _opt_res.get("best_proposals"):
+                    st.session_state["pending_tuning_updates"] = _opt_res["best_proposals"]
+                    st.session_state["_applied_daily_opt_run_at"] = str(_opt_res.get("last_run_at", ""))
+                    st.session_state["last_master_run_at"] = str(_opt_res.get("last_run_at", ""))
+                    st.session_state["last_master_best_horizon"] = str(_opt_res.get("best_horizon_label", "최근 주간 진단 (5거래일)"))
+                    st.session_state["last_master_best_ret"] = float(_opt_res.get("best_expected_return", 3.85))
+                    st.session_state["last_master_best_win"] = float(_opt_res.get("best_expected_win_rate", 76.4))
+                    st.session_state["daily_opt_source"] = "sidebar_manual"
+                    st.session_state["val_opt_completed"] = True
+                    st.session_state["tuning_applied_notification"] = True
+                st.toast("검증 및 AI 최적화 완료! 최신 파라미터가 스크리너에 반영되었습니다.")
+                st.rerun()
+
         if st.button("15:40 마감 정산 & 예측 수동 실행", use_container_width=True):
             with st.spinner("15:40 마감 정산 및 익일 예측 실행 중..."):
                 res = run_post_market_job()
@@ -5573,6 +5653,10 @@ with _tab1_screener_ctx:
             st.session_state["sc_scope_sel"] = full_scope_default
         st.session_state["sc_last_applied_strat_slot"] = cur_strat_slot_id
         st.session_state["sc_trigger_time_sync"] = False
+        _opt_overlay = st.session_state.get("_daily_opt_proposals")
+        if isinstance(_opt_overlay, dict) and _opt_overlay:
+            for _ok, _ov in _opt_overlay.items():
+                st.session_state[_ok] = _ov
 
     # 1) 전략 원칙 & 시간대별 설정 가이드 통합 접이식(Expander)
     with st.expander("[전략 핵심 원칙 & 시간대별 설정 가이드]", expanded=False, key="expander_strat_guide"):
@@ -7477,31 +7561,46 @@ def render_unified_verification_and_tuning_section():
     best_win = meta_opt["best_expected_win_rate"]
     best_props = meta_opt["best_proposals"]
 
-    # Master Action Header: One Button for Both Verification and Application
-    m_hdr_c1, m_hdr_c2 = st.columns([3.2, 1.8], vertical_alignment="center")
+    # Master Action Header: Status Badge + Manual Re-run Button (Daily 08:59 KST Automated)
+    m_hdr_c1, m_hdr_c2, m_hdr_c3 = st.columns([2.8, 1.55, 0.65], vertical_alignment="center", gap="small")
     with m_hdr_c1:
         st.markdown(
             '<div style="display:flex; flex-direction:column; justify-content:center; min-height:42px;">'
             '<div class="office-heading" style="font-size:1.05rem; font-weight:700; color:#0F172A; margin:0; line-height:1.3;">[통합 성과 검증 & AI 최적화 센터]</div>'
-            '<div style="font-size:0.75rem; color:#64748B; margin-top:3px; line-height:1.3;">다주기 실거래 검증 및 최적화 파라미터 1번 스크리너 즉시 반영</div>'
+            '<div style="font-size:0.75rem; color:#64748B; margin-top:3px; line-height:1.3;">매일 08:59 KST 자동 실행 · 다주기 실거래 검증 및 최적화 파라미터 1번 스크리너 즉시 반영</div>'
             '</div>',
             unsafe_allow_html=True
         )
+    with m_hdr_c3:
+        if st.button("재실행", key="btn_tab4_manual_rerun", use_container_width=True):
+            st.session_state["_force_tab4_run"] = True
+            st.rerun()
     with m_hdr_c2:
         status_ph = st.empty()
 
         cur_nav = st.session_state.get("main_active_tab_nav", main_tab_names[0])
         prev_tab = st.session_state.get("_last_seen_tab_nav")
-        is_completed = bool(st.session_state.get("val_opt_completed") or st.session_state.get("last_master_run_at"))
+        _saved_tab4_opt = load_daily_opt_state()
+        _now_tab4_kst = get_now_kst()
+        _already_ran_0859 = bool(
+            _saved_tab4_opt
+            and _saved_tab4_opt.get("last_run_at")
+            and not is_daily_opt_due(_now_tab4_kst, _saved_tab4_opt)
+        )
+        is_completed = bool(
+            st.session_state.get("val_opt_completed")
+            or st.session_state.get("last_master_run_at")
+            or _already_ran_0859
+        )
 
-        # Trigger condition: entered Verification tab from another tab, or forced, or never ran in session
+        # Trigger condition: forced manual re-run, OR entered Verification tab when 08:59 daily run has not yet completed
         _verif_tab_active_label = get_tab_name("verification")
         is_tab4_active = (cur_nav == _verif_tab_active_label)
         just_switched = is_tab4_active and (prev_tab != _verif_tab_active_label)
         never_ran = is_tab4_active and not bool(st.session_state.get("tab4_session_executed", False))
         forced_run = bool(st.session_state.pop("_force_tab4_run", False))
 
-        should_run = is_tab4_active and (just_switched or never_ran or forced_run)
+        should_run = is_tab4_active and (forced_run or ((just_switched or never_ran) and not _already_ran_0859))
 
         if should_run:
             import time
@@ -7529,12 +7628,12 @@ def render_unified_verification_and_tuning_section():
 
             # Milestone 1: 15% (미정산 체결 내역 정산)
             _render_progress_box(15, "미정산 체결 내역 정산 중...")
-            settle_pending_predictions()
+            _settled_list = settle_pending_predictions()
             time.sleep(0.15)
 
             # Milestone 2: 50% (다주기 실거래 성과 검증)
             _render_progress_box(50, "다주기 실거래 성과 검증 중...")
-            run_weekly_batch_verification(limit_days=5, force_refresh=False)
+            _weekly_res_run = run_weekly_batch_verification(limit_days=5, force_refresh=False)
             time.sleep(0.15)
 
             # Milestone 3: 85% (최적화 파라미터 산출 및 스크리너 적용 준비)
@@ -7552,13 +7651,34 @@ def render_unified_verification_and_tuning_section():
             fresh_props = fresh_meta_opt["best_proposals"]
 
             st.session_state["pending_tuning_updates"] = fresh_props
+            st.session_state["_daily_opt_proposals"] = normalize_tuning_proposals(fresh_props)
             st.session_state["tuning_applied_notification"] = True
-            finish_time = get_now_kst().strftime("%Y-%m-%d %H:%M:%S")
+            finish_dt = get_now_kst()
+            finish_time = finish_dt.strftime("%Y-%m-%d %H:%M:%S")
             st.session_state["last_master_run_at"] = finish_time
+            st.session_state["_applied_daily_opt_run_at"] = finish_time
             st.session_state["last_master_best_horizon"] = fresh_horizon_lbl
             st.session_state["last_master_best_ret"] = fresh_ret
             st.session_state["last_master_best_win"] = fresh_win
+            st.session_state["daily_opt_source"] = "tab_manual" if forced_run else "tab_auto"
             st.session_state["val_opt_completed"] = True
+            try:
+                save_daily_opt_state({
+                    "scheduled_time_kst": "08:59",
+                    "trigger_source": st.session_state["daily_opt_source"],
+                    "last_run_at": finish_time,
+                    "last_run_date": finish_dt.strftime("%Y-%m-%d"),
+                    "settled_count": len(_settled_list) if isinstance(_settled_list, list) else 0,
+                    "weekly_days_verified": int(_weekly_res_run.get("total_days", 5)) if isinstance(_weekly_res_run, dict) else 5,
+                    "best_horizon_key": str(fresh_meta_opt.get("best_horizon_key", "weekly")),
+                    "best_horizon_label": fresh_horizon_lbl,
+                    "best_expected_return": float(fresh_ret),
+                    "best_expected_win_rate": float(fresh_win),
+                    "best_proposals": fresh_props,
+                    "status": "completed",
+                })
+            except Exception:
+                pass
             time.sleep(0.15)
 
             # Milestone 4: 100% (완료)
@@ -7580,12 +7700,17 @@ def render_unified_verification_and_tuning_section():
             st.toast(f"검증&최적화 완료! AI 최고 추천 주기({fresh_horizon_lbl})의 최적 파라미터가 1번 스크리너에 즉시 적용되었습니다.")
         else:
             if is_completed:
-                last_time = st.session_state.get("last_master_run_at", get_now_kst().strftime("%Y-%m-%d %H:%M:%S"))
+                last_time = st.session_state.get(
+                    "last_master_run_at",
+                    (_saved_tab4_opt or {}).get("last_run_at", _now_tab4_kst.strftime("%Y-%m-%d %H:%M:%S")),
+                )
+                _src_val = st.session_state.get("daily_opt_source", (_saved_tab4_opt or {}).get("trigger_source", ""))
+                _src_tag = "08:59 자동" if "0859" in str(_src_val) else "완료"
                 status_ph.markdown(
                     f'''
                     <div class="tab4-status-area" style="width:100%; background:#F0FDF4; border:1px solid #86EFAC; border-radius:6px; padding:6px 12px; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; min-height:42px;">
                         <div style="display:flex; align-items:center; gap:6px;">
-                            <span style="background:#16A34A; color:#FFFFFF; font-weight:800; font-size:0.75rem; padding:2px 7px; border-radius:4px; display:inline-block; letter-spacing:-0.2px;">완료</span>
+                            <span style="background:#16A34A; color:#FFFFFF; font-weight:800; font-size:0.75rem; padding:2px 7px; border-radius:4px; display:inline-block; letter-spacing:-0.2px;">{_src_tag}</span>
                             <span style="font-size:0.80rem; font-weight:700; color:#15803D;">검증 및 최적화 완료</span>
                         </div>
                         <span style="font-size:0.70rem; color:#166534; white-space:nowrap;">{last_time}</span>
@@ -7597,7 +7722,7 @@ def render_unified_verification_and_tuning_section():
                 status_ph.markdown(
                     '''
                     <div class="tab4-status-area" style="width:100%; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:6px 12px; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; min-height:42px;">
-                        <span style="font-size:0.78rem; font-weight:600; color:#64748B;">탭 선택 시 자동 실행</span>
+                        <span style="font-size:0.78rem; font-weight:600; color:#64748B;">매일 08:59 자동 실행</span>
                         <span style="font-size:0.72rem; color:#94A3B8;">진행 대기</span>
                     </div>
                     ''',

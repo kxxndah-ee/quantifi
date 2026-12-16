@@ -1,8 +1,9 @@
 """
 Automated Batch Scheduler using APScheduler (KST timezone).
-Runs 2 automated jobs on Korean trading days (Monday - Friday):
-1) 15:40 (Post-market): Cache update -> Settle T-1 predictions -> Compute T+1 predictions -> Load diary.
-2) 08:30 (Pre-market): Reset daily risk state -> Screen high-conviction candidates (Score >= 70) -> Briefing log.
+Runs automated jobs (Korea Standard Time, Asia/Seoul):
+1) 15:40 (Mon-Fri Post-market): Cache update -> Settle T-1 predictions -> Compute T+1 predictions -> Load diary.
+2) 08:30 (Mon-Fri Pre-market): Reset daily risk state -> Screen high-conviction candidates (Score >= 70) -> Briefing log.
+3) 08:59 (Daily): Unified Verification & AI Optimization -> Settle pending -> 5-day batch verification -> Persist optimized parameters.
 """
 
 import os
@@ -167,30 +168,27 @@ def run_pre_market_job() -> Dict[str, Any]:
     briefing_text = "\n".join(briefing_lines)
     print(briefing_text)
 
-    # 3. Morning Strategy Verification & AI Self-Tuning
-    verif_res = run_morning_strategy_verification_job()
-
     return {
         "job": "PRE_MARKET_0830",
         "candidates_count": len(bullish_candidates),
         "briefing": briefing_text,
-        "verification_summary": verif_res,
         "timestamp": now_str,
     }
 
 
 def run_morning_strategy_verification_job() -> Dict[str, Any]:
     """
-    08:30 Morning Batch Job:
-    Automatically evaluates yesterday's recommendations across all 5 strategies,
-    diagnoses failures, calculates tuning recommendations, and logs to daily_verification_history.
+    Daily 08:59 KST Batch Job:
+    Runs the unified Verification & AI Optimization pipeline (settle pending predictions,
+    5-day multi-strategy verification, multi-horizon AI parameter optimization) and persists
+    the latest state to `data/daily_opt_state.json`.
     """
-    from src.core.daily_verifier import run_all_strategies_daily_verification
-    now_str = get_now_kst().strftime("%Y-%m-%d %H:%M:%S")
-    print(f"[{now_str}] Starting Morning 08:30 Strategy Verification & AI Self-Tuning Auto-Job...")
-    res = run_all_strategies_daily_verification(force_refresh=True)
-    print(f"  - Completed verification for {res.get('strategies_evaluated', 0)} strategies.")
-    return res
+    from src.automation.daily_opt_runner import run_daily_verification_and_optimization
+    return run_daily_verification_and_optimization(
+        trigger_source="scheduler_0859",
+        limit_days=5,
+        force_refresh=False,
+    )
 
 
 def start_scheduler(blocking: bool = True):
@@ -222,15 +220,15 @@ def start_scheduler(blocking: bool = True):
         replace_existing=True
     )
 
-    # Mon-Fri 08:30 KST - Morning Strategy Verification & AI Self-Tuning
+    # Daily 08:59 KST - Unified Verification & AI Optimization
     sched.add_job(
         run_morning_strategy_verification_job,
-        CronTrigger(day_of_week="mon-fri", hour=8, minute=30, timezone="Asia/Seoul"),
-        id="job_morning_verif_0830",
+        CronTrigger(day_of_week="*", hour=8, minute=59, timezone="Asia/Seoul"),
+        id="job_daily_verif_opt_0859",
         replace_existing=True
     )
 
-    print("APScheduler configured for Mon-Fri 08:30 and 15:40 KST (including daily strategy verifications).")
+    print("APScheduler configured: Daily 08:59 KST verification/optimization, Mon-Fri 08:30 & 15:40 KST.")
     if blocking:
         try:
             sched.start()

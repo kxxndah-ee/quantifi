@@ -1,0 +1,69 @@
+name: Daily Verification & Optimization (08:59 KST)
+
+on:
+  schedule:
+    # Every day at 08:59 KST (23:59 UTC previous day)
+    - cron: '59 23 * * *'
+  workflow_dispatch:
+    inputs:
+      force_refresh:
+        description: 'Recompute cached verification dates'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-verification-opt
+  cancel-in-progress: false
+
+jobs:
+  run-verification-and-optimization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run 08:59 KST Verification & Optimization
+        env:
+          TZ: Asia/Seoul
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ github.event.inputs.force_refresh }}" = "true" ]; then
+            EXTRA_ARGS="--force-refresh"
+          fi
+          python -m src.automation.daily_opt_runner --source github_actions_0859 $EXTRA_ARGS
+
+      - name: Commit & push updated verification and optimization state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/daily_opt_state.json data/app.db
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          RUN_DATE=$(TZ=Asia/Seoul date +'%Y-%m-%d %H:%M')
+          git commit -m "chore: daily 08:59 KST verification & optimization (${RUN_DATE}) [skip ci]"
+          git pull --rebase origin main
+          git push origin main
