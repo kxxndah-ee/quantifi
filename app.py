@@ -2766,6 +2766,7 @@ def check_app_access() -> bool:
                         "접속 비밀번호",
                         type="password",
                         placeholder="비밀번호를 입력하세요",
+                        label_visibility="collapsed",
                         key="input_master_pw"
                     )
                     submitted = st.form_submit_button("보안 접속", type="primary", use_container_width=True)

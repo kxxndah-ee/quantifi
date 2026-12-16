@@ -64,7 +64,7 @@ _LOGIN_CSS = """
 .qf-auth-input {
     width: 100%;
     box-sizing: border-box;
-    padding: 10px 44px 10px 12px;
+    padding: 10px 12px;
     font-size: 16px;
     line-height: 1.4;
     color: #0F172A;
@@ -251,12 +251,6 @@ export default function(component) {
     userInput.className = "qf-auth-sr-user";
     form.appendChild(userInput);
 
-    const lbl = document.createElement("label");
-    lbl.className = "qf-auth-label";
-    lbl.htmlFor = "qf-auth-pw";
-    lbl.textContent = "접속 비밀번호";
-    form.appendChild(lbl);
-
     const pwWrap = document.createElement("div");
     pwWrap.className = "qf-auth-pw-wrap";
 
@@ -266,22 +260,12 @@ export default function(component) {
     pwInput.id = "qf-auth-pw";
     pwInput.className = "qf-auth-input";
     pwInput.autocomplete = "current-password";
-    pwInput.placeholder = "비밀번호 입력 또는 Face ID 자동완성";
+    pwInput.setAttribute("aria-label", "비밀번호");
+    pwInput.placeholder = "비밀번호를 입력하세요";
     pwInput.enterKeyHint = "go";
     pwInput.required = true;
     if (prevPwVal) pwInput.value = prevPwVal;
     pwWrap.appendChild(pwInput);
-
-    const toggleBtn = document.createElement("button");
-    toggleBtn.type = "button";
-    toggleBtn.className = "qf-auth-toggle";
-    toggleBtn.textContent = "표시";
-    toggleBtn.onclick = () => {
-        const isHidden = pwInput.type === "password";
-        pwInput.type = isHidden ? "text" : "password";
-        toggleBtn.textContent = isHidden ? "숨김" : "표시";
-    };
-    pwWrap.appendChild(toggleBtn);
     form.appendChild(pwWrap);
 
     const submitBtn = document.createElement("button");
@@ -380,13 +364,6 @@ export default function(component) {
     }
 
     card.appendChild(msgSlot);
-
-    const hint = document.createElement("div");
-    hint.className = "qf-auth-hint";
-    hint.textContent = credIds.length > 0
-        ? "iPhone: 비밀번호 입력창 탭(iCloud 자동완성) 또는 Face ID 바로 로그인 지원"
-        : "iPhone: 최초 1회 로그인 후 암호 저장 시 다음부터 Face ID 자동완성으로 바로 접속됩니다.";
-    card.appendChild(hint);
 
     root.appendChild(card);
 }
