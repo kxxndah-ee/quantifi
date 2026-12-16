@@ -40,7 +40,8 @@ def init_db(db_path: str = DB_PATH) -> None:
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     os.makedirs(CACHE_DIR, exist_ok=True)
 
-    with get_db_connection(db_path) as conn:
+    conn = get_db_connection(db_path)
+    try:
         cursor = conn.cursor()
 
         # 1. Watchlist
@@ -180,6 +181,18 @@ def init_db(db_path: str = DB_PATH) -> None:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_pred_strat ON daily_verification_history(pred_date, strategy_mode)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_pred_date ON daily_verification_history(pred_date)")
 
+        # 8. WebAuthn / Passkey Credentials (iPhone Face ID / Touch ID)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS webauthn_credentials (
+                credential_id TEXT PRIMARY KEY,
+                x_hex TEXT NOT NULL,
+                y_hex TEXT NOT NULL,
+                rp_id TEXT,
+                label TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+
         # Populate default watchlist if empty
         cursor.execute("SELECT COUNT(*) FROM watchlist")
         if cursor.fetchone()[0] == 0:
@@ -199,16 +212,21 @@ def init_db(db_path: str = DB_PATH) -> None:
         migrate_stock_names(conn)
 
         conn.commit()
+    finally:
+        conn.close()
 
 
 def update_watchlist_group(code: str, group_name: str, db_path: str = DB_PATH) -> bool:
     """Updates group_name for a given stock in watchlist."""
     clean_grp = group_name.strip() if group_name and group_name.strip() else "기본그룹"
-    with get_db_connection(db_path) as conn:
+    conn = get_db_connection(db_path)
+    try:
         cursor = conn.cursor()
         cursor.execute("UPDATE watchlist SET group_name = ? WHERE code = ?", (clean_grp, code))
         conn.commit()
         return cursor.rowcount > 0
+    finally:
+        conn.close()
 
 
 def batch_update_watchlist_groups(codes: List[str], group_name: str, db_path: str = DB_PATH) -> int:
@@ -216,17 +234,21 @@ def batch_update_watchlist_groups(codes: List[str], group_name: str, db_path: st
     if not codes:
         return 0
     clean_grp = group_name.strip() if group_name and group_name.strip() else "기본그룹"
-    with get_db_connection(db_path) as conn:
+    conn = get_db_connection(db_path)
+    try:
         cursor = conn.cursor()
         placeholders = ",".join(["?"] * len(codes))
         cursor.execute(f"UPDATE watchlist SET group_name = ? WHERE code IN ({placeholders})", [clean_grp] + codes)
         conn.commit()
         return cursor.rowcount
+    finally:
+        conn.close()
 
 
 def get_watchlist_groups(db_path: str = DB_PATH) -> List[str]:
     """Returns sorted list of distinct watchlist group names."""
-    with get_db_connection(db_path) as conn:
+    conn = get_db_connection(db_path)
+    try:
         cursor = conn.cursor()
         cursor.execute("SELECT DISTINCT COALESCE(NULLIF(group_name, ''), '기본그룹') AS grp FROM watchlist ORDER BY grp ASC")
         rows = cursor.fetchall()
@@ -237,6 +259,8 @@ def get_watchlist_groups(db_path: str = DB_PATH) -> List[str]:
             groups.remove("기본그룹")
             groups.insert(0, "기본그룹")
         return groups
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

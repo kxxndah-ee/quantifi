@@ -2617,9 +2617,12 @@ def check_app_access() -> bool:
             """
             <style>
             .login-card-wrapper,
+            .qf-auth-root,
             div:has(> .login-card-wrapper),
+            div:has(> .qf-auth-root),
             div[data-testid="stForm"]:has(input[type="password"]),
             div[data-testid="stElementContainer"]:has(.login-card-wrapper),
+            div[data-testid="stElementContainer"]:has(.qf-auth-root),
             div[data-testid="stElementContainer"]:has(input[type="password"]) {
                 display: none !important;
                 height: 0 !important;
@@ -2678,43 +2681,103 @@ def check_app_access() -> bool:
     except Exception:
         pass
 
-    # 4. Render sleek login form inside dedicated container
+    # 4. Render sleek login form (iPhone Face ID Passkey + iOS Keychain AutoFill) inside dedicated container
+    import hmac
+    from src.core.webauthn_passkey import (
+        generate_challenge,
+        load_registered_credentials,
+        verify_authentication_payload,
+    )
+    from src.ui.faceid_auth import render_faceid_login_gate
+
+    if not st.session_state.get("webauthn_auth_challenge"):
+        st.session_state["webauthn_auth_challenge"] = generate_challenge()
+    _reg_creds = load_registered_credentials()
+    _reg_cred_ids = [c["credential_id"] for c in _reg_creds if c.get("credential_id")]
+    _login_err_msg = str(st.session_state.get("_auth_login_error", "") or "")
+
     with auth_slot.container():
-        st.markdown(
-            """
-            <style>
-            div[data-testid="stForm"]:has(input[type="password"]) {
-                margin-top: 64px !important;
-            }
-            </style>
-            """,
-            unsafe_allow_html=True
+        _auth_ev, _used_faceid_v2 = render_faceid_login_gate(
+            challenge=st.session_state["webauthn_auth_challenge"],
+            credential_ids=_reg_cred_ids,
+            error_msg=_login_err_msg,
+            key="quantifi_faceid_login_v2",
         )
 
-        c1, c2, c3 = st.columns([1, 1.8, 1])
-        with c2:
-            with st.form("auth_login_form", clear_on_submit=False):
-                st.markdown(
-                    '<div style="text-align:center; font-size:1.7rem; font-weight:800; color:#0F172A; '
-                    'letter-spacing:-0.5px; margin:4px 0 14px 0;">Quantifi</div>',
-                    unsafe_allow_html=True,
-                )
-                entered_pw = st.text_input(
-                    "접속 비밀번호",
-                    type="password",
-                    placeholder="비밀번호를 입력하세요",
-                    key="input_master_pw"
-                )
-                submitted = st.form_submit_button("보안 접속", type="primary", use_container_width=True)
+        if _used_faceid_v2:
+            if isinstance(_auth_ev, dict):
+                _ev_nonce = str(_auth_ev.get("nonce") or "")
+                if _ev_nonce and _ev_nonce != st.session_state.get("_last_auth_event_nonce"):
+                    st.session_state["_last_auth_event_nonce"] = _ev_nonce
+                    _ev_action = str(_auth_ev.get("action") or "")
 
-                if submitted:
-                    if entered_pw and entered_pw.strip() == active_pw:
-                        st.session_state["is_authenticated"] = True
-                        auth_slot.empty()
-                        st.toast("인증 성공: QUANTIFI 시스템에 접속합니다.")
-                        st.rerun()
-                    else:
-                        st.error("비밀번호가 일치하지 않습니다. 다시 입력해주세요.")
+                    if _ev_action == "password":
+                        _entered = str(_auth_ev.get("password") or "").strip()
+                        if _entered and hmac.compare_digest(_entered, active_pw):
+                            st.session_state["is_authenticated"] = True
+                            st.session_state.pop("_auth_login_error", None)
+                            st.session_state.pop("webauthn_auth_challenge", None)
+                            auth_slot.empty()
+                            st.toast("인증 성공: QUANTIFI 시스템에 접속합니다.")
+                            st.rerun()
+                        else:
+                            st.session_state["_auth_login_error"] = "비밀번호가 일치하지 않습니다. 다시 입력해주세요."
+                            st.rerun()
+
+                    elif _ev_action == "passkey_auth":
+                        _cur_ch = str(st.session_state.get("webauthn_auth_challenge") or "")
+                        _ok_pk, _matched_pk, _pk_msg = verify_authentication_payload(
+                            _auth_ev,
+                            expected_challenge=_cur_ch,
+                            registered_credentials=_reg_creds,
+                        )
+                        st.session_state["webauthn_auth_challenge"] = generate_challenge()
+                        if _ok_pk:
+                            st.session_state["is_authenticated"] = True
+                            st.session_state.pop("_auth_login_error", None)
+                            auth_slot.empty()
+                            _dev_lbl = (_matched_pk or {}).get("label", "Face ID")
+                            st.toast(f"{_dev_lbl} 인증 성공: QUANTIFI 시스템에 접속합니다.")
+                            st.rerun()
+                        else:
+                            st.session_state["_auth_login_error"] = _pk_msg
+                            st.rerun()
+        else:
+            st.markdown(
+                """
+                <style>
+                div[data-testid="stForm"]:has(input[type="password"]) {
+                    margin-top: 64px !important;
+                }
+                </style>
+                """,
+                unsafe_allow_html=True
+            )
+
+            c1, c2, c3 = st.columns([1, 1.8, 1])
+            with c2:
+                with st.form("auth_login_form", clear_on_submit=False):
+                    st.markdown(
+                        '<div style="text-align:center; font-size:1.7rem; font-weight:800; color:#0F172A; '
+                        'letter-spacing:-0.5px; margin:4px 0 14px 0;">Quantifi</div>',
+                        unsafe_allow_html=True,
+                    )
+                    entered_pw = st.text_input(
+                        "접속 비밀번호",
+                        type="password",
+                        placeholder="비밀번호를 입력하세요",
+                        key="input_master_pw"
+                    )
+                    submitted = st.form_submit_button("보안 접속", type="primary", use_container_width=True)
+
+                    if submitted:
+                        if entered_pw and hmac.compare_digest(entered_pw.strip(), active_pw):
+                            st.session_state["is_authenticated"] = True
+                            auth_slot.empty()
+                            st.toast("인증 성공: QUANTIFI 시스템에 접속합니다.")
+                            st.rerun()
+                        else:
+                            st.error("비밀번호가 일치하지 않습니다. 다시 입력해주세요.")
 
     return False
 
@@ -2837,6 +2900,62 @@ with st.sidebar:
             with st.spinner("KRX 상장 및 상폐 종목 동기화 중..."):
                 cnt = sync_krx_universe(force=True)
                 st.toast(f"유니버스 {cnt}종목 동기화 완료!")
+
+    with st.expander("Face ID / 생체인증 설정", expanded=False):
+        from src.core.webauthn_passkey import (
+            generate_challenge as _gen_reg_challenge,
+            load_registered_credentials as _load_reg_creds,
+            save_registered_credential as _save_reg_cred,
+            delete_registered_credentials as _del_reg_creds,
+            verify_registration_payload as _verify_reg_payload,
+            format_secrets_toml_snippet as _fmt_secrets_snippet,
+        )
+        from src.ui.faceid_auth import render_faceid_register_widget
+
+        if not st.session_state.get("webauthn_reg_challenge"):
+            st.session_state["webauthn_reg_challenge"] = _gen_reg_challenge()
+
+        _sb_creds = _load_reg_creds()
+        _sb_cred_ids = [c["credential_id"] for c in _sb_creds if c.get("credential_id")]
+        st.caption(
+            "1) iCloud 키체인 자동완성: 로그인 화면에서 암호 저장 시 별도 등록 없이 Face ID 자동완성 지원\n\n"
+            f"2) 1탭 Face ID Passkey (등록 기기: {len(_sb_creds)}대)"
+        )
+
+        _reg_ev, _reg_used_v2 = render_faceid_register_widget(
+            challenge=st.session_state["webauthn_reg_challenge"],
+            credential_ids=_sb_cred_ids,
+            key="quantifi_faceid_reg_v2",
+        )
+        if _reg_used_v2 and isinstance(_reg_ev, dict):
+            _reg_nonce = str(_reg_ev.get("nonce") or "")
+            if _reg_nonce and _reg_nonce != st.session_state.get("_last_reg_event_nonce"):
+                st.session_state["_last_reg_event_nonce"] = _reg_nonce
+                _ok_reg, _new_cred, _reg_msg = _verify_reg_payload(
+                    _reg_ev,
+                    expected_challenge=str(st.session_state.get("webauthn_reg_challenge") or ""),
+                )
+                st.session_state["webauthn_reg_challenge"] = _gen_reg_challenge()
+                if _ok_reg and _new_cred:
+                    _save_reg_cred(_new_cred)
+                    st.session_state["_faceid_reg_success"] = True
+                    st.toast("Face ID 기기 등록 완료! 다음 로그인부터 바로 사용할 수 있습니다.")
+                    st.rerun()
+                else:
+                    st.error(_reg_msg)
+
+        if _sb_creds:
+            for _ci in _sb_creds:
+                _src_txt = "Secrets 영구저장" if _ci.get("source") == "secrets" else "로컬 임시저장"
+                st.caption(f"• {_ci.get('label', 'Face ID')} ({_src_txt})")
+
+            if any(c.get("source") == "sqlite" for c in _sb_creds):
+                st.caption("Streamlit Cloud 재배포 후에도 Face ID 등록을 유지하려면 아래 한 줄을 Settings > Secrets에 추가하세요:")
+                st.code(_fmt_secrets_snippet(_sb_creds), language="toml")
+                if st.button("로컬 등록 Face ID 초기화", key="btn_clear_local_faceid", use_container_width=True):
+                    _del_reg_creds()
+                    st.toast("로컬에 등록된 Face ID 기기를 초기화했습니다.")
+                    st.rerun()
 
 
 # Top Header: Removed for Office Stealth Mode
