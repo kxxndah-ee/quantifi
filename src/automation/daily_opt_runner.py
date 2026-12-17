@@ -16,6 +16,8 @@ import argparse
 import json
 import os
 import tempfile
+import threading
+import time
 from datetime import datetime
 from typing import Any, Dict, Optional
 
@@ -26,6 +28,10 @@ DAILY_OPT_SCHEDULE_MINUTE = 59
 DAILY_OPT_STATE_PATH = os.path.join(DATA_DIR, "daily_opt_state.json")
 
 _TUPLE_PROPOSAL_KEYS = {"sc_intraday_gain_range"}
+
+_BG_LOCK = threading.Lock()
+_BG_RUNNING = False
+_BG_LAST_ATTEMPT_MONO = 0.0
 
 
 def normalize_tuning_proposals(proposals: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -154,6 +160,8 @@ def run_daily_verification_and_optimization(
     limit_days: int = 5,
     force_refresh: bool = False,
     state_path: str = DAILY_OPT_STATE_PATH,
+    sample_pool_size: int = 30,
+    max_runtime_sec: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Runs the full Verification & AI Optimization pipeline and persists the latest state.
@@ -177,10 +185,18 @@ def run_daily_verification_and_optimization(
 
     weekly_summary: Dict[str, Any] = {}
     try:
-        weekly_summary = run_weekly_batch_verification(
-            limit_days=limit_days,
-            force_refresh=force_refresh,
-        ) or {}
+        try:
+            weekly_summary = run_weekly_batch_verification(
+                limit_days=limit_days,
+                force_refresh=force_refresh,
+                sample_pool_size=sample_pool_size,
+                max_runtime_sec=max_runtime_sec,
+            ) or {}
+        except TypeError:
+            weekly_summary = run_weekly_batch_verification(
+                limit_days=limit_days,
+                force_refresh=force_refresh,
+            ) or {}
     except Exception as e:
         print(f"  - run_weekly_batch_verification warning: {e}")
 
@@ -211,6 +227,59 @@ def run_daily_verification_and_optimization(
         f"expected_win={saved['best_expected_win_rate']:.1f}%"
     )
     return saved
+
+
+def is_background_daily_opt_running() -> bool:
+    """Returns True if the non-blocking background 08:59 catch-up thread is active."""
+    with _BG_LOCK:
+        return bool(_BG_RUNNING)
+
+
+def start_background_daily_opt_if_due(
+    now_kst: Optional[datetime] = None,
+    state_path: str = DAILY_OPT_STATE_PATH,
+    cooldown_sec: float = 600.0,
+) -> bool:
+    """
+    Launches the 08:59 KST daily verification & optimization catch-up in a single
+    non-blocking daemon thread if due, so Streamlit startup/reboot is NEVER blocked.
+    Returns True if a new background thread was started, False otherwise.
+    """
+    global _BG_RUNNING, _BG_LAST_ATTEMPT_MONO
+
+    cur_state = load_daily_opt_state(state_path=state_path)
+    if not is_daily_opt_due(now_kst=now_kst, state=cur_state):
+        return False
+
+    now_mono = time.monotonic()
+    with _BG_LOCK:
+        if _BG_RUNNING:
+            return False
+        if _BG_LAST_ATTEMPT_MONO > 0 and (now_mono - _BG_LAST_ATTEMPT_MONO) < float(cooldown_sec):
+            return False
+        _BG_RUNNING = True
+        _BG_LAST_ATTEMPT_MONO = now_mono
+
+    def _worker() -> None:
+        global _BG_RUNNING
+        try:
+            run_daily_verification_and_optimization(
+                trigger_source="app_catchup_0859",
+                limit_days=5,
+                force_refresh=False,
+                state_path=state_path,
+                sample_pool_size=25,
+                max_runtime_sec=45.0,
+            )
+        except Exception as e:
+            print(f"[Daily Opt Background Worker] warning: {e}")
+        finally:
+            with _BG_LOCK:
+                _BG_RUNNING = False
+
+    t = threading.Thread(target=_worker, name="daily_opt_0859_bg", daemon=True)
+    t.start()
+    return True
 
 
 def main() -> None:

@@ -101,7 +101,12 @@ class TestDaily0859VerificationAutomation(unittest.TestCase):
                 )
                 mock_init.assert_called_once()
                 mock_settle.assert_called_once()
-                mock_weekly.assert_called_once_with(limit_days=5, force_refresh=False)
+                mock_weekly.assert_called_once_with(
+                    limit_days=5,
+                    force_refresh=False,
+                    sample_pool_size=30,
+                    max_runtime_sec=None,
+                )
                 mock_meta.assert_called_once()
                 self.assertEqual(res["scheduled_time_kst"], "08:59")
                 self.assertEqual(res["settled_count"], 1)
@@ -132,8 +137,50 @@ class TestDaily0859VerificationAutomation(unittest.TestCase):
         self.assertIn("load_daily_opt_state", app_txt)
         self.assertIn("is_daily_opt_due", app_txt)
         self.assertIn("run_daily_verification_and_optimization", app_txt)
+        self.assertIn("start_background_daily_opt_if_due", app_txt)
+        self.assertNotIn('with st.spinner("매일 08:59 정기 검증 및 AI 최적화 자동 실행 중..."):', app_txt)
         self.assertIn('key="btn_tab4_manual_rerun"', app_txt)
         self.assertIn("_daily_opt_proposals", app_txt)
+
+    def test_background_catchup_is_non_blocking_and_respects_cooldown(self):
+        import threading
+        import src.automation.daily_opt_runner as runner
+
+        started = threading.Event()
+        release = threading.Event()
+
+        def _fake_run(**kwargs):
+            started.set()
+            release.wait(timeout=2.0)
+            return {"status": "completed"}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_file = os.path.join(tmpdir, "daily_opt_state.json")
+            after_cutoff = datetime(2026, 12, 17, 9, 45, 0, tzinfo=KST_TZ)
+            runner._BG_RUNNING = False
+            runner._BG_LAST_ATTEMPT_MONO = 0.0
+            try:
+                with patch("src.automation.daily_opt_runner.run_daily_verification_and_optimization", side_effect=_fake_run):
+                    ok1 = runner.start_background_daily_opt_if_due(
+                        now_kst=after_cutoff,
+                        state_path=state_file,
+                        cooldown_sec=600.0,
+                    )
+                    self.assertTrue(ok1)
+                    self.assertTrue(started.wait(timeout=1.0))
+                    self.assertTrue(runner.is_background_daily_opt_running())
+                    # Second call while running must be ignored
+                    ok2 = runner.start_background_daily_opt_if_due(
+                        now_kst=after_cutoff,
+                        state_path=state_file,
+                        cooldown_sec=600.0,
+                    )
+                    self.assertFalse(ok2)
+                    release.set()
+            finally:
+                release.set()
+                runner._BG_RUNNING = False
+                runner._BG_LAST_ATTEMPT_MONO = 0.0
 
 
 if __name__ == "__main__":

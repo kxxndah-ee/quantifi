@@ -1156,19 +1156,62 @@ def evaluate_multi_horizon_tuning_impact() -> Dict[str, Any]:
     }
 
 
-def run_weekly_batch_verification(limit_days: int = 5, force_refresh: bool = False) -> Dict[str, Any]:
+def _prefetch_ohlcv_pool(
+    codes: List[str],
+    end_date: Optional[str] = None,
+    max_workers: int = 8,
+    time_budget_sec: float = 20.0,
+) -> None:
+    """Warms up OHLCV parquet cache in parallel with a strict wall-clock budget."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+
+    unique_codes = list(dict.fromkeys(str(c).strip() for c in codes if str(c).strip()))
+    if not unique_codes:
+        return
+
+    deadline = time.monotonic() + max(5.0, float(time_budget_sec))
+
+    def _fetch_one(c: str) -> None:
+        try:
+            fetch_ohlcv(c, start="2024-01-01", end=end_date)
+        except Exception:
+            pass
+
+    pool = ThreadPoolExecutor(max_workers=min(max_workers, len(unique_codes)))
+    try:
+        futures = {pool.submit(_fetch_one, c) for c in unique_codes}
+        while futures:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            done, futures = wait(futures, timeout=min(remaining, 1.0), return_when=FIRST_COMPLETED)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def run_weekly_batch_verification(
+    limit_days: int = 5,
+    force_refresh: bool = False,
+    sample_pool_size: int = 40,
+    max_runtime_sec: Optional[float] = None,
+) -> Dict[str, Any]:
     """
     Executes and records daily verifications for the last `limit_days` across all 5 strategies,
-    ensuring fresh weekly statistics in SQLite.
+    ensuring fresh weekly statistics in SQLite. Uses parallel OHLCV prefetch and optional
+    wall-clock budget so cold-cache environments never hang indefinitely.
     """
+    import time
+
+    start_mono = time.monotonic()
     valid_pairs = get_valid_prediction_dates(limit=limit_days)
     if not valid_pairs:
         return get_weekly_verification_summary(limit_days=limit_days)
 
+    existing_pairs = set()
     if not force_refresh:
         pred_dates = [p[0] for p in valid_pairs]
         placeholders = ",".join(["?"] * len(pred_dates))
-        existing_pairs = set()
         try:
             with get_db_connection() as conn:
                 cursor = conn.cursor()
@@ -1180,26 +1223,37 @@ def run_weekly_batch_verification(limit_days: int = 5, force_refresh: bool = Fal
         except Exception:
             pass
 
-        for pred_d, exec_d in valid_pairs:
-            for strat in ALL_VERIF_STRATEGIES:
-                if (pred_d, strat) not in existing_pairs:
-                    run_daily_point_in_time_verification(
-                        pred_date=pred_d,
-                        exec_date=exec_d,
-                        strategy_mode=strat,
-                        sample_pool_size=60,
-                        force_refresh=False
-                    )
-    else:
-        for pred_d, exec_d in valid_pairs:
-            for strat in ALL_VERIF_STRATEGIES:
-                run_daily_point_in_time_verification(
-                    pred_date=pred_d,
-                    exec_date=exec_d,
-                    strategy_mode=strat,
-                    sample_pool_size=60,
-                    force_refresh=True
-                )
+    pending_tasks = [
+        (pred_d, exec_d, strat)
+        for pred_d, exec_d in valid_pairs
+        for strat in ALL_VERIF_STRATEGIES
+        if force_refresh or (pred_d, strat) not in existing_pairs
+    ]
+
+    if pending_tasks:
+        try:
+            pool_df = get_verification_pool(max_pool_size=sample_pool_size)
+            max_exec = max(exec_d for _, exec_d, _ in pending_tasks)
+            prefetch_budget = min(20.0, float(max_runtime_sec) * 0.45) if max_runtime_sec else 20.0
+            _prefetch_ohlcv_pool(
+                pool_df["code"].tolist() if not pool_df.empty and "code" in pool_df.columns else [],
+                end_date=max_exec,
+                max_workers=8,
+                time_budget_sec=prefetch_budget,
+            )
+        except Exception:
+            pass
+
+    for pred_d, exec_d, strat in pending_tasks:
+        if max_runtime_sec is not None and (time.monotonic() - start_mono) >= float(max_runtime_sec):
+            break
+        run_daily_point_in_time_verification(
+            pred_date=pred_d,
+            exec_date=exec_d,
+            strategy_mode=strat,
+            sample_pool_size=sample_pool_size,
+            force_refresh=force_refresh
+        )
     return get_weekly_verification_summary(limit_days=limit_days)
 
 

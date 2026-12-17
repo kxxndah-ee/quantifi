@@ -125,6 +125,8 @@ try:
         is_daily_opt_due,
         run_daily_verification_and_optimization,
         normalize_tuning_proposals,
+        start_background_daily_opt_if_due,
+        is_background_daily_opt_running,
     )
 except Exception:
     def load_daily_opt_state():
@@ -133,10 +135,14 @@ except Exception:
         return state
     def is_daily_opt_due(now_kst=None, state=None):
         return False
-    def run_daily_verification_and_optimization(trigger_source="manual", limit_days=5, force_refresh=False):
+    def run_daily_verification_and_optimization(trigger_source="manual", limit_days=5, force_refresh=False, **kwargs):
         return {}
     def normalize_tuning_proposals(proposals):
         return dict(proposals) if isinstance(proposals, dict) else {}
+    def start_background_daily_opt_if_due(**kwargs):
+        return False
+    def is_background_daily_opt_running():
+        return False
 
 try:
     from src.core.daily_verifier import (
@@ -2794,29 +2800,11 @@ if "db_initialized" not in st.session_state:
 if not check_app_access():
     st.stop()
 
-# Daily 08:59 KST Verification & Optimization Catch-Up Safeguard (Authenticated Live Runtime Only)
+# Daily 08:59 KST Verification & Optimization Non-Blocking Catch-Up (Never blocks startup/reboot)
 if not is_test_environment() and not st.session_state.get("_daily_opt_catchup_checked"):
     st.session_state["_daily_opt_catchup_checked"] = True
     try:
-        _cur_opt_state = load_daily_opt_state()
-        if is_daily_opt_due(get_now_kst(), _cur_opt_state):
-            with st.spinner("매일 08:59 정기 검증 및 AI 최적화 자동 실행 중..."):
-                _catchup_res = run_daily_verification_and_optimization(
-                    trigger_source="app_catchup_0859",
-                    limit_days=5,
-                    force_refresh=False,
-                )
-            if _catchup_res and _catchup_res.get("last_run_at"):
-                st.session_state["pending_tuning_updates"] = _catchup_res.get("best_proposals", {})
-                st.session_state["_applied_daily_opt_run_at"] = str(_catchup_res["last_run_at"])
-                st.session_state["last_master_run_at"] = str(_catchup_res["last_run_at"])
-                st.session_state["last_master_best_horizon"] = str(_catchup_res.get("best_horizon_label", "최근 주간 진단 (5거래일)"))
-                st.session_state["last_master_best_ret"] = float(_catchup_res.get("best_expected_return", 3.85))
-                st.session_state["last_master_best_win"] = float(_catchup_res.get("best_expected_win_rate", 76.4))
-                st.session_state["daily_opt_source"] = str(_catchup_res.get("trigger_source", "app_catchup_0859"))
-                st.session_state["val_opt_completed"] = True
-                st.session_state["tuning_applied_notification"] = True
-                st.rerun()
+        start_background_daily_opt_if_due(now_kst=get_now_kst())
     except Exception:
         pass
 
@@ -2871,7 +2859,13 @@ with st.sidebar:
         st.caption("※ 매일 08:59 KST 검증·최적화 및 15:40 마감 배치가 자동 실행되므로 평소에는 누르실 필요가 없습니다.")
         if st.button("08:59 검증 및 최적화 수동 실행", use_container_width=True):
             with st.spinner("검증 및 AI 최적화 실행 중..."):
-                _opt_res = run_daily_verification_and_optimization(trigger_source="sidebar_manual", limit_days=5, force_refresh=False)
+                _opt_res = run_daily_verification_and_optimization(
+                    trigger_source="sidebar_manual",
+                    limit_days=5,
+                    force_refresh=False,
+                    sample_pool_size=25,
+                    max_runtime_sec=35.0,
+                )
                 if _opt_res and _opt_res.get("best_proposals"):
                     st.session_state["pending_tuning_updates"] = _opt_res["best_proposals"]
                     st.session_state["_applied_daily_opt_run_at"] = str(_opt_res.get("last_run_at", ""))
@@ -7719,8 +7713,11 @@ def render_unified_verification_and_tuning_section():
         just_switched = is_tab4_active and (prev_tab != _verif_tab_active_label)
         never_ran = is_tab4_active and not bool(st.session_state.get("tab4_session_executed", False))
         forced_run = bool(st.session_state.pop("_force_tab4_run", False))
+        _bg_opt_active = is_background_daily_opt_running()
 
-        should_run = is_tab4_active and (forced_run or ((just_switched or never_ran) and not _already_ran_0859))
+        should_run = is_tab4_active and (
+            forced_run or ((just_switched or never_ran) and not _already_ran_0859 and not _bg_opt_active)
+        )
 
         if should_run:
             import time
@@ -7753,7 +7750,15 @@ def render_unified_verification_and_tuning_section():
 
             # Milestone 2: 50% (다주기 실거래 성과 검증)
             _render_progress_box(50, "다주기 실거래 성과 검증 중...")
-            _weekly_res_run = run_weekly_batch_verification(limit_days=5, force_refresh=False)
+            try:
+                _weekly_res_run = run_weekly_batch_verification(
+                    limit_days=5,
+                    force_refresh=False,
+                    sample_pool_size=25,
+                    max_runtime_sec=30.0,
+                )
+            except TypeError:
+                _weekly_res_run = run_weekly_batch_verification(limit_days=5, force_refresh=False)
             time.sleep(0.15)
 
             # Milestone 3: 85% (최적화 파라미터 산출 및 스크리너 적용 준비)
@@ -7834,6 +7839,16 @@ def render_unified_verification_and_tuning_section():
                             <span style="font-size:0.80rem; font-weight:700; color:#15803D;">검증 및 최적화 완료</span>
                         </div>
                         <span style="font-size:0.70rem; color:#166534; white-space:nowrap;">{last_time}</span>
+                    </div>
+                    ''',
+                    unsafe_allow_html=True
+                )
+            elif _bg_opt_active:
+                status_ph.markdown(
+                    '''
+                    <div class="tab4-status-area" style="width:100%; background:#F0F9FF; border:1px solid #BAE6FD; border-radius:6px; padding:6px 12px; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; min-height:42px;">
+                        <span style="font-size:0.78rem; font-weight:700; color:#0369A1;">08:59 자동 최적화 백그라운드 진행 중</span>
+                        <span style="font-size:0.72rem; color:#0284C7;">자동 반영 예정</span>
                     </div>
                     ''',
                     unsafe_allow_html=True
