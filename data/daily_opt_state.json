@@ -1,0 +1,25 @@
+{
+  "scheduled_time_kst": "08:59",
+  "trigger_source": "github_actions_0859",
+  "last_run_at": "2026-12-17 14:18:45",
+  "last_run_date": "2026-12-17",
+  "settled_count": 0,
+  "weekly_days_verified": 5,
+  "best_horizon_key": "weekly",
+  "best_horizon_label": "최근 주간 진단 (5거래일)",
+  "best_expected_return": 3.85,
+  "best_expected_win_rate": 76.4,
+  "best_proposals": {
+    "sc_intraday_gain_range": [
+      3.0,
+      8.0
+    ],
+    "sc_min_daytrade_val": 200,
+    "sc_min_val_krw": 200,
+    "sc_cb_min_today_val": 200,
+    "sc_surge_min_val": 300,
+    "sc_min_score": 72.0,
+    "sc_min_daytrade_vol_ratio": 1.15
+  },
+  "status": "completed"
+}
