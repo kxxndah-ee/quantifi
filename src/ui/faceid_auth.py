@@ -207,9 +207,34 @@ export default function(component) {
     const challenge = String(data.challenge || "");
     const credIds = Array.isArray(data.credential_ids) ? data.credential_ids : [];
     const serverError = String(data.error_msg || "");
+    const cookieName = String(data.cookie_name || "quantifi_auth_session");
+    const clearStored = Boolean(data.clear_stored_token);
+    const skipRestore = Boolean(data.skip_storage_restore);
     const supportsWebAuthn = Boolean(
         window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.get === "function"
     );
+
+    if (clearStored) {
+        try {
+            const sec = window.location.protocol === "https:" ? "; Secure" : "";
+            document.cookie = cookieName + "=; Path=/; Max-Age=0; SameSite=Lax" + sec;
+        } catch (e) {}
+        try {
+            window.localStorage.removeItem(cookieName);
+        } catch (e) {}
+    } else if (!skipRestore && !root.__qfRestoreAttempted) {
+        root.__qfRestoreAttempted = true;
+        try {
+            const savedTok = window.localStorage.getItem(cookieName);
+            if (savedTok && savedTok.startsWith("v1.")) {
+                setStateValue("auth_event", {
+                    action: "restore_token",
+                    token: savedTok,
+                    nonce: "restore_" + String(Date.now()) + "_" + Math.random().toString(36).slice(2, 8),
+                });
+            }
+        } catch (e) {}
+    }
 
     // Preserve currently typed value across minor Streamlit rerenders
     const prevPwEl = root.querySelector("#qf-auth-pw");
@@ -543,8 +568,48 @@ export default function(component) {
 }
 """
 
+_COOKIE_HTML = '<div id="qf-cookie-sync-root" style="display:none;height:0;overflow:hidden;"></div>'
+
+_COOKIE_CSS = """
+#qf-cookie-sync-root {
+    display: none;
+    height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+}
+"""
+
+_COOKIE_JS = """
+export default function(component) {
+    const { data } = component;
+    if (!data) return;
+    const action = String(data.action || "");
+    const name = String(data.cookie_name || "quantifi_auth_session");
+    const token = String(data.token || "");
+    const maxAge = Number(data.max_age) || 28800;
+    const sec = window.location.protocol === "https:" ? "; Secure" : "";
+    if (action === "set" && token) {
+        try {
+            document.cookie = name + "=" + encodeURIComponent(token) + "; Path=/; Max-Age=" + Math.max(60, Math.floor(maxAge)) + "; SameSite=Lax" + sec;
+        } catch (e) {}
+        try {
+            window.localStorage.setItem(name, token);
+        } catch (e) {}
+    } else if (action === "clear") {
+        try {
+            document.cookie = name + "=; Path=/; Max-Age=0; SameSite=Lax" + sec;
+        } catch (e) {}
+        try {
+            window.localStorage.removeItem(name);
+        } catch (e) {}
+    }
+}
+"""
+
 _LOGIN_COMPONENT = None
 _REG_COMPONENT = None
+_COOKIE_COMPONENT = None
 try:
     if hasattr(st, "components") and hasattr(st.components, "v2"):
         _LOGIN_COMPONENT = st.components.v2.component(
@@ -561,9 +626,47 @@ try:
             js=_REG_JS,
             isolate_styles=False,
         )
+        _COOKIE_COMPONENT = st.components.v2.component(
+            "quantifi_auth_cookie_sync",
+            html=_COOKIE_HTML,
+            css=_COOKIE_CSS,
+            js=_COOKIE_JS,
+            isolate_styles=False,
+        )
 except Exception:
     _LOGIN_COMPONENT = None
     _REG_COMPONENT = None
+    _COOKIE_COMPONENT = None
+
+
+def sync_auth_session_cookie(
+    *,
+    action: str,
+    token: str = "",
+    max_age: int = 28800,
+    cookie_name: str = "quantifi_auth_session",
+    key: str = "quantifi_auth_cookie_sync_v2",
+) -> bool:
+    """Writes or clears the 8-hour signed session cookie & localStorage via Light DOM component."""
+    if _COOKIE_COMPONENT is None:
+        return False
+    try:
+        if hasattr(st, "runtime") and hasattr(st.runtime, "exists") and not st.runtime.exists():
+            return False
+        _COOKIE_COMPONENT(
+            data={
+                "action": str(action or ""),
+                "token": str(token or ""),
+                "max_age": int(max_age),
+                "cookie_name": str(cookie_name or "quantifi_auth_session"),
+            },
+            key=key,
+            width="stretch",
+            height="content",
+        )
+        return True
+    except Exception:
+        return False
 
 
 def render_faceid_login_gate(
@@ -571,6 +674,9 @@ def render_faceid_login_gate(
     challenge: str,
     credential_ids: List[str],
     error_msg: str = "",
+    clear_stored_token: bool = False,
+    skip_storage_restore: bool = False,
+    cookie_name: str = "quantifi_auth_session",
     key: str = "quantifi_faceid_login_v2",
 ) -> Tuple[Optional[Dict[str, Any]], bool]:
     """
@@ -587,6 +693,9 @@ def render_faceid_login_gate(
                 "challenge": str(challenge or ""),
                 "credential_ids": list(credential_ids or []),
                 "error_msg": str(error_msg or ""),
+                "clear_stored_token": bool(clear_stored_token),
+                "skip_storage_restore": bool(skip_storage_restore),
+                "cookie_name": str(cookie_name or "quantifi_auth_session"),
             },
             key=key,
             default={"auth_event": None},

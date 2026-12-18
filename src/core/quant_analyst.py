@@ -2597,13 +2597,97 @@ def extract_all_stocks_from_query(raw_query: str) -> List[Dict[str, str]]:
                         matched_spans.append((r_abs, r_abs + len(rcand), rc, rn, "name", rcand))
                         break
 
+    # 3.5. Smart prefix/suffix & high-confidence fuzzy matching for abbreviated or slightly misspelled stock names
+    #      e.g., '삼기에너지솔루션' -> '삼기에너지솔루션즈 (419050)', '카카오게임' -> '카카오게임즈', '삼진에너지솔루션' -> '삼기에너지솔루션즈'
+    if not matched_spans:
+        from difflib import SequenceMatcher
+
+        def _fuzzy_match_token(raw_tok: str) -> Optional[tuple]:
+            if not raw_tok:
+                return None
+            cand = raw_tok
+            for p in trailing_particles:
+                if cand.endswith(p) and len(cand) > len(p):
+                    cand = cand[:-len(p)]
+                    break
+            cand_low = cand.lower()
+            if len(cand_low) < 4 or cand_low in _QUESTION_STOPWORDS or cand in _QUESTION_STOPWORDS:
+                return None
+            if cand_low in _COMPARATIVE_NON_COMPANY_WORDS:
+                return None
+
+            # (a) Exact prefix match against universe names (e.g., '삼기에너지솔루션' -> '삼기에너지솔루션즈')
+            prefix_hits: List[tuple] = []
+            for uname_low, (u_code, u_name) in name_to_pair.items():
+                if uname_low.startswith(cand_low) and len(uname_low) > len(cand_low):
+                    ratio = len(cand_low) / len(uname_low)
+                    if ratio >= 0.72:
+                        prefix_hits.append((ratio, -len(uname_low), u_code, u_name))
+            if prefix_hits:
+                prefix_hits.sort(reverse=True)
+                _, _, best_c, best_n = prefix_hits[0]
+                return (best_c, best_n, cand, f"종목명 자동 매칭: {best_n}")
+
+            # (b) High-confidence fuzzy typo match for 5+ char tokens (e.g., '삼진에너지솔루션' -> '삼기에너지솔루션즈')
+            if len(cand_low) >= 5:
+                scored: List[tuple] = []
+                seen_u = set()
+                for uname_low, (u_code, u_name) in name_to_pair.items():
+                    if u_code in seen_u or abs(len(uname_low) - len(cand_low)) > 3:
+                        continue
+                    sim = SequenceMatcher(None, cand_low, uname_low).ratio()
+                    if sim >= 0.78:
+                        seen_u.add(u_code)
+                        scored.append((sim, u_code, u_name))
+                if scored:
+                    scored.sort(reverse=True)
+                    best_sim, best_c, best_n = scored[0]
+                    second_sim = scored[1][0] if len(scored) > 1 else 0.0
+                    if best_sim >= 0.80 and (best_sim - second_sim) >= 0.05:
+                        return (best_c, best_n, cand, f"유사 종목명 자동 보정: {best_n}")
+            return None
+
+        fuzzy_notes: Dict[str, str] = {}
+        for chunk_m in re.finditer(r"[가-힣A-Za-z0-9&\-]+", q):
+            tok = chunk_m.group(0)
+            f_hit = _fuzzy_match_token(tok)
+            if f_hit:
+                fc, fn, fcand, fnote = f_hit
+                matched_spans.append((chunk_m.start(), chunk_m.start() + len(fcand), fc, fn, "fuzzy", fcand))
+                fuzzy_notes[fc] = fnote
+                break
+
+        # Also check space-collapsed full query if user typed spaces inside a single abbreviated name (e.g. '삼기 에너지솔루션')
+        if not matched_spans and compact_q and len(compact_q) >= 5 and len(q.split()) <= 3:
+            f_hit = _fuzzy_match_token(compact_q)
+            if f_hit:
+                fc, fn, fcand, fnote = f_hit
+                matched_spans.append((0, len(q), fc, fn, "fuzzy", fcand))
+                fuzzy_notes[fc] = fnote
+    else:
+        fuzzy_notes = {}
+        # Upgrade short 2-char token match (e.g. '삼기' in '삼기 에너지솔루션') when the space-collapsed
+        # phrase is a much longer exact prefix of a listed stock (e.g. '삼기에너지솔루션즈').
+        if len(matched_spans) == 1 and compact_q and len(q.split()) <= 3:
+            ms0, me0, _, _, _, ma0 = matched_spans[0]
+            if len(str(ma0 or "")) <= 3 and len(compact_q) >= len(str(ma0 or "")) + 3:
+                prefix_upgrades: List[tuple] = []
+                for uname_low, (u_code, u_name) in name_to_pair.items():
+                    if uname_low.startswith(compact_q) and len(compact_q) / max(1, len(uname_low)) >= 0.72:
+                        prefix_upgrades.append((len(compact_q) / len(uname_low), -len(uname_low), u_code, u_name))
+                if prefix_upgrades:
+                    prefix_upgrades.sort(reverse=True)
+                    _, _, uc, un = prefix_upgrades[0]
+                    matched_spans = [(0, len(q), uc, un, "fuzzy", compact_q)]
+                    fuzzy_notes[uc] = f"종목명 자동 매칭: {un}"
+
     matched_spans.sort(key=lambda x: x[0])
     results: List[Dict[str, Any]] = []
     seen_codes = set()
     for s_idx, e_idx, c_str, n_str, m_by, m_alias in matched_spans:
         if c_str not in seen_codes:
             seen_codes.add(c_str)
-            alias_note = _STOCK_ALIAS_NOTES.get(m_alias.lower(), "") if m_alias else ""
+            alias_note = fuzzy_notes.get(c_str) or (_STOCK_ALIAS_NOTES.get(m_alias.lower(), "") if m_alias else "")
             results.append({
                 "code": c_str,
                 "name": n_str,
@@ -2835,6 +2919,19 @@ def _detect_unrecognized_stock_candidate(raw_query: str) -> Optional[str]:
     rem = " ".join(tokens[1:]).lower()
     if any(qw in rem for qw in question_intent_words):
         return cand
+
+    # Standalone unknown entity name (e.g., user typed just '쿠팡' or '가짜회사명' without a question word):
+    # avoid silently falling back to Samsung Electronics (005930).
+    if len(tokens) == 1 and len(cand) >= 2 and not cand.isdigit():
+        generic_single_words = (
+            "전망", "주가", "어때", "어떨까", "분석", "목표가", "손절가", "시세", "매수", "매도",
+            "추천", "진입", "상승", "하락", "진단", "호재", "악재", "의견", "대응", "요약",
+            "리스크", "차트", "수급", "외국인", "기관", "거래량", "반등", "급등", "급락", "상한가",
+            "하한가", "눌림목", "익절", "손절", "안녕", "도움", "비교", "어때요", "살까요", "팔까요",
+            "사도돼", "사도되나요", "분석해줘", "알려줘",
+        )
+        if not any(gw in cand for gw in generic_single_words):
+            return cand
 
     return None
 

@@ -286,6 +286,31 @@ class TestQAMultiStockComparison(unittest.TestCase):
         self.assertIn("카페24", ans)
         self.assertIn("당일 예상 상승률 (현시각 이후)", ans)
 
+    def test_abbreviated_and_fuzzy_stock_name_resolution(self):
+        # '삼기에너지솔루션' (missing trailing '즈') must resolve to 삼기에너지솔루션즈 (419050), NOT 삼성전자 (005930)
+        r1 = extract_stock_and_question_from_query("삼기에너지솔루션", current_code="005930", has_active_stock=True)
+        self.assertEqual(r1["code"], "419050")
+        self.assertTrue(r1["is_stock_only"])
+
+        r2 = extract_stock_and_question_from_query("삼기에너지솔루션 분석해줘", current_code="005930", has_active_stock=True)
+        self.assertEqual(r2["code"], "419050")
+
+        r3 = extract_stock_and_question_from_query("삼기 에너지솔루션", current_code="005930", has_active_stock=True)
+        self.assertEqual(r3["code"], "419050")
+
+        # 1-char typo '삼진에너지솔루션' -> fuzzy corrects to 삼기에너지솔루션즈 (419050)
+        r4 = extract_stock_and_question_from_query("삼진에너지솔루션", current_code="005930", has_active_stock=True)
+        self.assertEqual(r4["code"], "419050")
+
+        # Truly nonexistent standalone company name must return unrecognized, NOT silently fall back to 삼성전자
+        r5 = extract_stock_and_question_from_query("완전없는가짜회사", current_code="005930", has_active_stock=True)
+        self.assertEqual(r5["matched_by"], "unrecognized")
+
+        # Generic 1-word follow-up keeps current active stock context
+        r6 = extract_stock_and_question_from_query("목표가", current_code="005930", has_active_stock=True)
+        self.assertEqual(r6["matched_by"], "context")
+        self.assertEqual(r6["code"], "005930")
+
     def test_qa_use_ai_toggle_behavior(self):
         from unittest.mock import patch
         s1 = {

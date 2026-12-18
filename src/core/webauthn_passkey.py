@@ -7,13 +7,19 @@ Streamlit Cloud `st.secrets["PASSKEY_CREDENTIALS"]` persistence across redeploys
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from src.database.models import get_db_connection, get_now_kst, init_db
+
+AUTH_SESSION_TTL_HOURS = 8
+AUTH_SESSION_TTL_SECONDS = AUTH_SESSION_TTL_HOURS * 3600
+AUTH_COOKIE_NAME = "quantifi_auth_session"
 
 # NIST P-256 (secp256r1) domain parameters (FIPS 186-4)
 _P256_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
@@ -458,3 +464,63 @@ def format_secrets_toml_snippet(creds: List[Dict[str, Any]]) -> str:
     raw_json = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
     escaped = raw_json.replace("\\", "\\\\").replace("'", "\\'")
     return f"PASSKEY_CREDENTIALS = '{escaped}'"
+
+
+def _derive_session_signing_key(secret_password: str) -> bytes:
+    return hashlib.sha256(f"quantifi-session-v1:{str(secret_password or '').strip()}".encode("utf-8")).digest()
+
+
+def create_auth_session_token(
+    secret_password: str,
+    ttl_seconds: int = AUTH_SESSION_TTL_SECONDS,
+    now_ts: Optional[int] = None,
+) -> Tuple[str, int]:
+    """
+    Creates an HMAC-SHA256 signed session token valid for `ttl_seconds` (default: 8 hours).
+    Bound to `secret_password` so changing APP_PASSWORD immediately invalidates old sessions.
+    """
+    iat = int(now_ts if now_ts is not None else time.time())
+    exp = iat + max(60, int(ttl_seconds))
+    body = f"v1.{iat}.{exp}"
+    key = _derive_session_signing_key(secret_password)
+    sig = hmac.new(key, body.encode("ascii"), hashlib.sha256).digest()
+    token = f"{body}.{b64url_encode(sig)}"
+    return token, exp
+
+
+def verify_auth_session_token(
+    token: Optional[str],
+    secret_password: str,
+    now_ts: Optional[int] = None,
+    max_ttl_seconds: int = AUTH_SESSION_TTL_SECONDS,
+) -> Tuple[bool, Optional[int]]:
+    """
+    Verifies an HMAC-SHA256 signed session token and enforces strict expiration.
+    Returns `(is_valid, exp_timestamp)`.
+    """
+    if not token or not isinstance(token, str):
+        return False, None
+    parts = token.strip().split(".")
+    if len(parts) != 4 or parts[0] != "v1":
+        return False, None
+    try:
+        iat = int(parts[1])
+        exp = int(parts[2])
+        provided_sig = parts[3]
+    except ValueError:
+        return False, None
+
+    now = int(now_ts if now_ts is not None else time.time())
+    if exp <= now:
+        return False, None
+    if iat > now + 60:
+        return False, None
+    if (exp - iat) > (int(max_ttl_seconds) + 60):
+        return False, None
+
+    body = f"v1.{iat}.{exp}"
+    key = _derive_session_signing_key(secret_password)
+    expected_sig = b64url_encode(hmac.new(key, body.encode("ascii"), hashlib.sha256).digest())
+    if not hmac.compare_digest(provided_sig, expected_sig):
+        return False, None
+    return True, exp

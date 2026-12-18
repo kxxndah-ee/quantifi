@@ -2616,34 +2616,22 @@ def check_app_access() -> bool:
     # Dedicated slot for authentication gate: guarantees 100% clean teardown without afterimage
     auth_slot = st.empty()
 
-    # 1. Already authenticated in current session
-    if st.session_state.get("is_authenticated", False):
-        auth_slot.empty()
-        st.markdown(
-            """
-            <style>
-            .login-card-wrapper,
-            .qf-auth-root,
-            div:has(> .login-card-wrapper),
-            div:has(> .qf-auth-root),
-            div[data-testid="stForm"]:has(input[type="password"]),
-            div[data-testid="stElementContainer"]:has(.login-card-wrapper),
-            div[data-testid="stElementContainer"]:has(.qf-auth-root),
-            div[data-testid="stElementContainer"]:has(input[type="password"]) {
-                display: none !important;
-                height: 0 !important;
-                margin: 0 !important;
-                padding: 0 !important;
-                visibility: hidden !important;
-                pointer-events: none !important;
-            }
-            </style>
-            """,
-            unsafe_allow_html=True
-        )
-        return True
+    # 1. Retrieve configured master password early so signed 8-hour session tokens can be verified
+    import hmac
+    import time as _auth_time
+    from datetime import datetime as _auth_dt
+    from src.core.webauthn_passkey import (
+        AUTH_COOKIE_NAME,
+        AUTH_SESSION_TTL_HOURS,
+        AUTH_SESSION_TTL_SECONDS,
+        create_auth_session_token,
+        generate_challenge,
+        load_registered_credentials,
+        verify_auth_session_token,
+        verify_authentication_payload,
+    )
+    from src.ui.faceid_auth import render_faceid_login_gate, sync_auth_session_cookie
 
-    # 2. Retrieve configured master password
     configured_pw = None
     try:
         if hasattr(st, "secrets") and "APP_PASSWORD" in st.secrets:
@@ -2654,7 +2642,6 @@ def check_app_access() -> bool:
     if not configured_pw:
         configured_pw = os.environ.get("APP_PASSWORD")
 
-    # If still not configured, check local secrets.toml directly as fallback
     if not configured_pw:
         try:
             secrets_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".streamlit", "secrets.toml")
@@ -2672,13 +2659,88 @@ def check_app_access() -> bool:
     default_pw = "500djrqnwk"
     active_pw = (configured_pw or default_pw).strip()
 
+    def _complete_login(toast_msg: str) -> None:
+        tok, exp_ts = create_auth_session_token(active_pw, ttl_seconds=AUTH_SESSION_TTL_SECONDS)
+        st.session_state["is_authenticated"] = True
+        st.session_state["auth_expires_at"] = exp_ts
+        st.session_state["_pending_auth_cookie_action"] = ("set", tok, AUTH_SESSION_TTL_SECONDS)
+        st.session_state.pop("_just_logged_out", None)
+        st.session_state.pop("_auth_login_error", None)
+        st.session_state.pop("webauthn_auth_challenge", None)
+        st.session_state.pop("_auth_restore_rejected", None)
+        auth_slot.empty()
+        if toast_msg:
+            st.toast(toast_msg)
+
+    # 2. Enforce 8-hour auto-logout on active session
+    if st.session_state.get("is_authenticated", False):
+        _exp_at = st.session_state.get("auth_expires_at")
+        if _exp_at is not None and _auth_time.time() >= float(_exp_at):
+            st.session_state["is_authenticated"] = False
+            st.session_state.pop("auth_expires_at", None)
+            st.session_state["_just_logged_out"] = True
+            st.session_state["_pending_auth_cookie_action"] = ("clear", "", 0)
+            st.session_state["_auth_login_error"] = f"{AUTH_SESSION_TTL_HOURS}시간이 경과하여 자동 로그아웃되었습니다. 다시 로그인해 주세요."
+        else:
+            if _exp_at is None:
+                st.session_state["auth_expires_at"] = int(_auth_time.time()) + AUTH_SESSION_TTL_SECONDS
+            _pend_ck = st.session_state.pop("_pending_auth_cookie_action", None)
+            if isinstance(_pend_ck, tuple) and len(_pend_ck) == 3 and _pend_ck[0] == "set":
+                sync_auth_session_cookie(
+                    action="set",
+                    token=str(_pend_ck[1]),
+                    max_age=int(_pend_ck[2]),
+                    cookie_name=AUTH_COOKIE_NAME,
+                )
+            auth_slot.empty()
+            st.markdown(
+                """
+                <style>
+                .login-card-wrapper,
+                .qf-auth-root,
+                div:has(> .login-card-wrapper),
+                div:has(> .qf-auth-root),
+                div[data-testid="stForm"]:has(input[type="password"]),
+                div[data-testid="stElementContainer"]:has(.login-card-wrapper),
+                div[data-testid="stElementContainer"]:has(.qf-auth-root),
+                div[data-testid="stElementContainer"]:has(input[type="password"]) {
+                    display: none !important;
+                    height: 0 !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    visibility: hidden !important;
+                    pointer-events: none !important;
+                }
+                </style>
+                """,
+                unsafe_allow_html=True
+            )
+            return True
+
+    # 2b. Restore valid 8-hour signed browser cookie automatically (zero-flicker across reloads/mobile sleep)
+    _cookie_expired_or_invalid = False
+    if not st.session_state.get("_just_logged_out", False):
+        try:
+            _ctx_cookies = getattr(getattr(st, "context", None), "cookies", None)
+            _ck_token = _ctx_cookies.get(AUTH_COOKIE_NAME) if _ctx_cookies else None
+            if _ck_token:
+                _ok_ck, _ck_exp = verify_auth_session_token(str(_ck_token), active_pw)
+                if _ok_ck and _ck_exp:
+                    st.session_state["is_authenticated"] = True
+                    st.session_state["auth_expires_at"] = _ck_exp
+                    auth_slot.empty()
+                    return True
+                else:
+                    _cookie_expired_or_invalid = True
+        except Exception:
+            pass
+
     # 3. Check 1-click token in query params (?token=... or ?auth=...)
     try:
         params = st.query_params
         query_token = params.get("token") or params.get("auth")
-        if query_token and str(query_token).strip() == active_pw:
-            st.session_state["is_authenticated"] = True
-            auth_slot.empty()
+        if query_token and hmac.compare_digest(str(query_token).strip(), active_pw):
+            _complete_login("")
             if "token" in params:
                 del st.query_params["token"]
             if "auth" in params:
@@ -2688,25 +2750,30 @@ def check_app_access() -> bool:
         pass
 
     # 4. Render sleek login form (iPhone Face ID Passkey + iOS Keychain AutoFill) inside dedicated container
-    import hmac
-    from src.core.webauthn_passkey import (
-        generate_challenge,
-        load_registered_credentials,
-        verify_authentication_payload,
-    )
-    from src.ui.faceid_auth import render_faceid_login_gate
-
     if not st.session_state.get("webauthn_auth_challenge"):
         st.session_state["webauthn_auth_challenge"] = generate_challenge()
     _reg_creds = load_registered_credentials()
     _reg_cred_ids = [c["credential_id"] for c in _reg_creds if c.get("credential_id")]
     _login_err_msg = str(st.session_state.get("_auth_login_error", "") or "")
+    _pend_clear = st.session_state.pop("_pending_auth_cookie_action", None)
+    _should_clear_browser_tok = bool(
+        _cookie_expired_or_invalid
+        or st.session_state.get("_just_logged_out", False)
+        or st.session_state.get("_auth_restore_rejected", False)
+        or (isinstance(_pend_clear, tuple) and len(_pend_clear) >= 1 and _pend_clear[0] == "clear")
+    )
 
     with auth_slot.container():
+        if _should_clear_browser_tok:
+            sync_auth_session_cookie(action="clear", cookie_name=AUTH_COOKIE_NAME)
+
         _auth_ev, _used_faceid_v2 = render_faceid_login_gate(
             challenge=st.session_state["webauthn_auth_challenge"],
             credential_ids=_reg_cred_ids,
             error_msg=_login_err_msg,
+            clear_stored_token=_should_clear_browser_tok,
+            skip_storage_restore=_should_clear_browser_tok,
+            cookie_name=AUTH_COOKIE_NAME,
             key="quantifi_faceid_login_v2",
         )
 
@@ -2717,14 +2784,28 @@ def check_app_access() -> bool:
                     st.session_state["_last_auth_event_nonce"] = _ev_nonce
                     _ev_action = str(_auth_ev.get("action") or "")
 
-                    if _ev_action == "password":
+                    if _ev_action == "restore_token":
+                        _restored_tok = str(_auth_ev.get("token") or "").strip()
+                        _ok_rt, _rt_exp = verify_auth_session_token(_restored_tok, active_pw)
+                        if _ok_rt and _rt_exp:
+                            st.session_state["is_authenticated"] = True
+                            st.session_state["auth_expires_at"] = _rt_exp
+                            st.session_state["_pending_auth_cookie_action"] = (
+                                "set",
+                                _restored_tok,
+                                max(60, int(_rt_exp - _auth_time.time())),
+                            )
+                            st.session_state.pop("_auth_login_error", None)
+                            auth_slot.empty()
+                            st.rerun()
+                        else:
+                            st.session_state["_auth_restore_rejected"] = True
+                            st.rerun()
+
+                    elif _ev_action == "password":
                         _entered = str(_auth_ev.get("password") or "").strip()
                         if _entered and hmac.compare_digest(_entered, active_pw):
-                            st.session_state["is_authenticated"] = True
-                            st.session_state.pop("_auth_login_error", None)
-                            st.session_state.pop("webauthn_auth_challenge", None)
-                            auth_slot.empty()
-                            st.toast("인증 성공: QUANTIFI 시스템에 접속합니다.")
+                            _complete_login("인증 성공: QUANTIFI 시스템에 접속합니다.")
                             st.rerun()
                         else:
                             st.session_state["_auth_login_error"] = "비밀번호가 일치하지 않습니다. 다시 입력해주세요."
@@ -2739,11 +2820,8 @@ def check_app_access() -> bool:
                         )
                         st.session_state["webauthn_auth_challenge"] = generate_challenge()
                         if _ok_pk:
-                            st.session_state["is_authenticated"] = True
-                            st.session_state.pop("_auth_login_error", None)
-                            auth_slot.empty()
                             _dev_lbl = (_matched_pk or {}).get("label", "Face ID")
-                            st.toast(f"{_dev_lbl} 인증 성공: QUANTIFI 시스템에 접속합니다.")
+                            _complete_login(f"{_dev_lbl} 인증 성공: QUANTIFI 시스템에 접속합니다.")
                             st.rerun()
                         else:
                             st.session_state["_auth_login_error"] = _pk_msg
@@ -2779,9 +2857,7 @@ def check_app_access() -> bool:
 
                     if submitted:
                         if entered_pw and hmac.compare_digest(entered_pw.strip(), active_pw):
-                            st.session_state["is_authenticated"] = True
-                            auth_slot.empty()
-                            st.toast("인증 성공: QUANTIFI 시스템에 접속합니다.")
+                            _complete_login("인증 성공: QUANTIFI 시스템에 접속합니다.")
                             st.rerun()
                         else:
                             st.error("비밀번호가 일치하지 않습니다. 다시 입력해주세요.")
@@ -2817,15 +2893,28 @@ with st.sidebar:
     st.markdown("### Quantifi Engine")
     st.caption("로컬 데이터 분석 & 스크리너")
 
-    # Owner authentication badge & Logout button
+    # Owner authentication badge & Logout button (8-hour auto-logout)
+    _exp_ts_sb = st.session_state.get("auth_expires_at")
+    _exp_lbl = "자동 로그아웃 8시간"
+    if _exp_ts_sb:
+        try:
+            from src.database.models import KST_TZ as _KST_TZ_SB
+            _exp_dt_sb = datetime.fromtimestamp(float(_exp_ts_sb), tz=_KST_TZ_SB)
+            _exp_lbl = f"자동 로그아웃 {_exp_dt_sb.strftime('%H:%M')} (8시간)"
+        except Exception:
+            pass
     st.markdown(
-        '<div style="background:#F0FDF4; border:1px solid #BBF7D0; border-radius:6px; padding:6px 10px; margin:4px 0 8px 0; display:flex; align-items:center; justify-content:space-between;">'
-        '<span style="font-size:0.75rem; font-weight:700; color:#166534;">인증 완료 (소유자 전용)</span>'
-        '</div>',
+        f'<div style="background:#F0FDF4; border:1px solid #BBF7D0; border-radius:6px; padding:6px 10px; margin:4px 0 8px 0; display:flex; flex-direction:column; gap:2px;">'
+        f'<span style="font-size:0.75rem; font-weight:700; color:#166534;">인증 완료 (소유자 전용)</span>'
+        f'<span style="font-size:0.68rem; color:#15803D;">{_exp_lbl}</span>'
+        f'</div>',
         unsafe_allow_html=True
     )
     if st.button("로그아웃", key="btn_app_logout", use_container_width=True):
         st.session_state["is_authenticated"] = False
+        st.session_state.pop("auth_expires_at", None)
+        st.session_state["_just_logged_out"] = True
+        st.session_state["_pending_auth_cookie_action"] = ("clear", "", 0)
         st.toast("로그아웃되었습니다.")
         st.rerun()
 
