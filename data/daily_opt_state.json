@@ -1,8 +1,8 @@
 {
   "scheduled_time_kst": "08:59",
   "trigger_source": "github_actions_0859",
-  "last_run_at": "2026-12-19 13:36:54",
-  "last_run_date": "2026-12-19",
+  "last_run_at": "2026-12-20 13:24:52",
+  "last_run_date": "2026-12-20",
   "settled_count": 0,
   "weekly_days_verified": 5,
   "best_horizon_key": "weekly",
