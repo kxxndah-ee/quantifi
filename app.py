@@ -2831,29 +2831,36 @@ def check_app_access() -> bool:
                 """
                 <style>
                 div[data-testid="stForm"]:has(input[type="password"]) {
-                    margin-top: 64px !important;
+                    margin-top: 56px !important;
+                    background: #F8FAFC !important;
+                    border: 1px solid #CBD5E1 !important;
+                    border-radius: 10px !important;
+                }
+                div[data-testid="stForm"]:has(input[type="password"]) button[kind="primaryFormSubmit"] {
+                    background-color: #1B4F72 !important;
+                    border-color: #1B4F72 !important;
                 }
                 </style>
                 """,
                 unsafe_allow_html=True
             )
 
-            c1, c2, c3 = st.columns([1, 1.8, 1])
+            c1, c2, c3 = st.columns([0.5, 4, 0.5])
             with c2:
                 with st.form("auth_login_form", clear_on_submit=False):
                     st.markdown(
                         '<div style="text-align:center; font-size:1.7rem; font-weight:800; color:#0F172A; '
-                        'letter-spacing:-0.5px; margin:4px 0 14px 0;">Quantifi</div>',
+                        'letter-spacing:-0.02em; margin:4px 0 18px 0;">Quantifi</div>',
                         unsafe_allow_html=True,
                     )
                     entered_pw = st.text_input(
                         "접속 비밀번호",
                         type="password",
-                        placeholder="비밀번호를 입력하세요",
+                        autocomplete="current-password",
                         label_visibility="collapsed",
                         key="input_master_pw"
                     )
-                    submitted = st.form_submit_button("보안 접속", type="primary", use_container_width=True)
+                    submitted = st.form_submit_button("접속하기", type="primary", use_container_width=True)
 
                     if submitted:
                         if entered_pw and hmac.compare_digest(entered_pw.strip(), active_pw):

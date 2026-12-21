@@ -15,17 +15,17 @@ _LOGIN_HTML = '<div id="qf-auth-root" class="qf-auth-root"></div>'
 _LOGIN_CSS = """
 .qf-auth-root {
     width: 100%;
-    max-width: 420px;
-    margin: 48px auto 16px auto;
+    max-width: 580px;
+    margin: 56px auto 16px auto;
     box-sizing: border-box;
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif;
 }
 .qf-auth-card {
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 12px;
-    padding: 26px 24px 22px 24px;
-    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 10px;
+    padding: 26px 20px 20px 20px;
+    box-shadow: none;
     box-sizing: border-box;
 }
 .qf-auth-title {
@@ -33,42 +33,37 @@ _LOGIN_CSS = """
     font-size: 1.7rem;
     font-weight: 800;
     color: #0F172A;
-    letter-spacing: -0.5px;
-    margin: 0 0 16px 0;
+    letter-spacing: -0.02em;
+    margin: 2px 0 22px 0;
 }
 .qf-auth-sr-user {
-    position: absolute;
+    position: fixed;
+    left: -9999px;
+    top: 0;
     width: 1px;
     height: 1px;
     padding: 0;
-    margin: -1px;
+    margin: 0;
     overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
     border: 0;
-    opacity: 0.01;
-}
-.qf-auth-label {
-    display: block;
-    font-size: 0.84rem;
-    font-weight: 600;
-    color: #334155;
-    margin-bottom: 6px;
+    opacity: 0;
+    pointer-events: none;
 }
 .qf-auth-pw-wrap {
     position: relative;
     display: flex;
     align-items: center;
-    margin-bottom: 12px;
+    margin-bottom: 16px;
 }
 .qf-auth-input {
     width: 100%;
+    height: 44px;
     box-sizing: border-box;
-    padding: 10px 12px;
+    padding: 0 42px 0 14px;
     font-size: 16px;
-    line-height: 1.4;
+    line-height: 42px;
     color: #0F172A;
-    background: #F8FAFC;
+    background: #FFFFFF;
     border: 1px solid #CBD5E1;
     border-radius: 8px;
     outline: none;
@@ -76,34 +71,45 @@ _LOGIN_CSS = """
 }
 .qf-auth-input:focus {
     background: #FFFFFF;
-    border-color: #334155;
-    box-shadow: 0 0 0 2px rgba(51, 65, 85, 0.12);
+    border-color: #1B4F72;
+    box-shadow: 0 0 0 2px rgba(27, 79, 114, 0.14);
 }
-.qf-auth-toggle {
+.qf-auth-eye-btn {
     position: absolute;
-    right: 8px;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: transparent;
     border: none;
-    color: #64748B;
-    font-size: 12px;
-    font-weight: 600;
+    color: #1E293B;
     cursor: pointer;
-    padding: 4px 6px;
+    padding: 0;
+    border-radius: 4px;
+}
+.qf-auth-eye-btn:hover {
+    color: #1B4F72;
 }
 .qf-auth-btn-primary {
     width: 100%;
-    padding: 11px 14px;
-    font-size: 0.94rem;
-    font-weight: 700;
+    height: 44px;
+    padding: 0 14px;
+    font-size: 0.95rem;
+    font-weight: 600;
     color: #FFFFFF;
-    background: #334155;
-    border: 1px solid #334155;
+    background: #1B4F72;
+    border: 1px solid #1B4F72;
     border-radius: 8px;
     cursor: pointer;
-    transition: background 0.15s ease;
+    transition: background 0.15s ease, border-color 0.15s ease;
 }
 .qf-auth-btn-primary:hover {
-    background: #1E293B;
+    background: #154360;
+    border-color: #154360;
 }
 .qf-auth-btn-primary:disabled {
     opacity: 0.65;
@@ -126,12 +132,13 @@ _LOGIN_CSS = """
 }
 .qf-auth-btn-faceid {
     width: 100%;
-    padding: 11px 14px;
-    font-size: 0.92rem;
-    font-weight: 700;
-    color: #0F172A;
-    background: #F8FAFC;
-    border: 1px solid #94A3B8;
+    height: 42px;
+    padding: 0 14px;
+    font-size: 0.90rem;
+    font-weight: 600;
+    color: #1B4F72;
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
     border-radius: 8px;
     cursor: pointer;
     display: flex;
@@ -142,19 +149,11 @@ _LOGIN_CSS = """
 }
 .qf-auth-btn-faceid:hover {
     background: #F1F5F9;
-    border-color: #334155;
+    border-color: #1B4F72;
 }
 .qf-auth-btn-faceid:disabled {
     opacity: 0.65;
     cursor: wait;
-}
-.qf-auth-hint {
-    margin-top: 10px;
-    font-size: 0.76rem;
-    line-height: 1.45;
-    color: #64748B;
-    text-align: center;
-    word-break: keep-all;
 }
 .qf-auth-msg {
     margin-top: 10px;
@@ -285,18 +284,32 @@ export default function(component) {
     pwInput.id = "qf-auth-pw";
     pwInput.className = "qf-auth-input";
     pwInput.autocomplete = "current-password";
-    pwInput.setAttribute("aria-label", "비밀번호");
-    pwInput.placeholder = "비밀번호를 입력하세요";
+    pwInput.setAttribute("aria-label", "접속 비밀번호");
+    pwInput.placeholder = "";
     pwInput.enterKeyHint = "go";
     pwInput.required = true;
     if (prevPwVal) pwInput.value = prevPwVal;
     pwWrap.appendChild(pwInput);
+
+    const eyeSvgShow = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+    const eyeSvgHide = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
+    const eyeBtn = document.createElement("button");
+    eyeBtn.type = "button";
+    eyeBtn.className = "qf-auth-eye-btn";
+    eyeBtn.setAttribute("aria-label", "비밀번호 표시 전환");
+    eyeBtn.innerHTML = eyeSvgShow;
+    eyeBtn.onclick = () => {
+        const isHidden = pwInput.type === "password";
+        pwInput.type = isHidden ? "text" : "password";
+        eyeBtn.innerHTML = isHidden ? eyeSvgHide : eyeSvgShow;
+    };
+    pwWrap.appendChild(eyeBtn);
     form.appendChild(pwWrap);
 
     const submitBtn = document.createElement("button");
     submitBtn.type = "submit";
     submitBtn.className = "qf-auth-btn-primary";
-    submitBtn.textContent = "보안 접속";
+    submitBtn.textContent = "접속하기";
     form.appendChild(submitBtn);
 
     const msgSlot = document.createElement("div");
