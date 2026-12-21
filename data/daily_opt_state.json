@@ -1,25 +1,33 @@
 {
   "scheduled_time_kst": "08:59",
-  "trigger_source": "github_actions_0859",
-  "last_run_at": "2026-12-20 13:24:52",
-  "last_run_date": "2026-12-20",
+  "trigger_source": "empirical_opt_upgrade",
+  "last_run_at": "2026-12-21 13:03:14",
+  "last_run_date": "2026-12-21",
   "settled_count": 0,
   "weekly_days_verified": 5,
-  "best_horizon_key": "weekly",
-  "best_horizon_label": "최근 주간 진단 (5거래일)",
-  "best_expected_return": 3.85,
-  "best_expected_win_rate": 76.4,
+  "best_horizon_key": "monthly",
+  "best_horizon_label": "1개월 장기 진단 (25거래일+)",
+  "best_expected_return": 2.13,
+  "best_expected_win_rate": 78.6,
   "best_proposals": {
     "sc_intraday_gain_range": [
-      3.0,
-      8.0
+      2.5,
+      9.0
     ],
     "sc_min_daytrade_val": 200,
+    "sc_min_val_krw_b": 200,
+    "sc_min_today_val_b": 200,
+    "sc_min_surge_val_b": 200,
+    "sc_min_screener_score": 75.0,
+    "sc_min_daytrade_vol_ratio": 1.2,
+    "sc_opt_max_vol_ratio": 3.0,
+    "sc_opt_min_rsi": 55.0,
+    "sc_opt_max_rsi": 75.0,
+    "sc_opt_max_open_gap": 2.5,
     "sc_min_val_krw": 200,
     "sc_cb_min_today_val": 200,
-    "sc_surge_min_val": 300,
-    "sc_min_score": 72.0,
-    "sc_min_daytrade_vol_ratio": 1.15
+    "sc_surge_min_val": 200,
+    "sc_min_score": 75.0
   },
   "status": "completed"
 }

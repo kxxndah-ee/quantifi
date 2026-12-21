@@ -169,8 +169,12 @@ def _evaluate_single_stock_raw(
     market = row["market"]
 
     min_daytrade_val_b = params.get("min_daytrade_val_b", 200)
-    intraday_gain_range = params.get("intraday_gain_range", (3.0, 8.5))
-    min_daytrade_vol_ratio = params.get("min_daytrade_vol_ratio", 0.6)
+    intraday_gain_range = params.get("intraday_gain_range", (2.5, 9.0))
+    min_daytrade_vol_ratio = params.get("min_daytrade_vol_ratio", 1.0)
+    opt_max_vol_ratio = params.get("opt_max_vol_ratio", 3.5)
+    opt_min_rsi = params.get("opt_min_rsi", 52.0)
+    opt_max_rsi = params.get("opt_max_rsi", 76.0)
+    opt_max_open_gap = params.get("opt_max_open_gap", None)
 
     min_val_krw_b = params.get("min_val_krw_b", 100)
     max_disparity_val = params.get("max_disparity_val", 103.5)
@@ -273,7 +277,17 @@ def _evaluate_single_stock_raw(
             bm_for_eval = None if ignore_market_filter else bm_ohlcv
 
             # 트랙 1: 20일선 눌림목 첫 반등 (Pullback Rebound)
-            snp = evaluate_sniper_candidate(df_snp_eval, df_benchmark=bm_for_eval, min_daily_val_krw=min_val_krw_b * 100_000_000)
+            snp_min_rsi = max(50.0, min(60.0, float(opt_min_rsi or 52.0) - 2.0))
+            snp_max_rsi = min(75.0, max(68.0, float(opt_max_rsi or 72.0)))
+            snp_max_vol = max(3.5, float(opt_max_vol_ratio or 4.5))
+            snp = evaluate_sniper_candidate(
+                df_snp_eval,
+                df_benchmark=bm_for_eval,
+                min_daily_val_krw=min_val_krw_b * 100_000_000,
+                min_rsi=snp_min_rsi,
+                max_rsi=snp_max_rsi,
+                max_vol_ratio=snp_max_vol,
+            )
             is_pullback_cand = False
             if snp and snp["metrics"]["disparity"] <= max_disparity_val:
                 is_pullback_cand = True
@@ -352,6 +366,16 @@ def _evaluate_single_stock_raw(
                     "목표 익절 +4.0% / 원칙 손절 -2.5% 자동 스탑로스"
                 ]
 
+                lead_rsi = 65.0
+                if len(df_eval_lead) >= 15:
+                    try:
+                        from src.core.scoring import calculate_rsi
+                        _r_val = float(calculate_rsi(df_eval_lead["Close"], 14).iloc[-1])
+                        if not np.isnan(_r_val):
+                            lead_rsi = round(_r_val, 1)
+                    except Exception:
+                        pass
+
                 return {
                     "code": code,
                     "name": name,
@@ -380,14 +404,14 @@ def _evaluate_single_stock_raw(
                     "tp_pct": 4.0,
                     "sl_pct": 2.5,
                     "vol_ratio": vr,
-                    "rsi": 68.0,
+                    "rsi": lead_rsi,
                     "ma_status": "5·20일선 정배열 대장주",
                     "rule_note": "1단계: 08:00~08:50 분석 -> 09:00 시초가 갭(+1.5%~+4.5%) 진입 (음봉 갭하락 시 취소) | 2단계: +2.0% 도달 시 50% 분할 익절 | 3단계: 슈팅 시 +4.0% 익절 / 손절 -2.5%",
                     "reason_summary": reason_summary,
                     "reason_core": reason_core,
                     "reason_criteria": reason_criteria,
                     "breakdown": {
-                        "rsi_val": 68.0,
+                        "rsi_val": lead_rsi,
                         "ma_status": "주도 대장주 장대양봉",
                         "vol_ratio": vr,
                         "bb_pct": hc_r / 100.0
@@ -478,7 +502,12 @@ def _evaluate_single_stock_raw(
                 df_benchmark=bm_for_eval,
                 min_today_val_krw=min_daytrade_val_b * 100_000_000,
                 min_intraday_gain=intraday_gain_range[0],
-                max_intraday_gain=intraday_gain_range[1]
+                max_intraday_gain=intraday_gain_range[1],
+                min_vol_ratio=min_daytrade_vol_ratio,
+                max_vol_ratio=opt_max_vol_ratio,
+                min_rsi=opt_min_rsi,
+                max_rsi=opt_max_rsi,
+                max_open_gap=opt_max_open_gap,
             )
             if not dtrade:
                 return None
@@ -492,6 +521,7 @@ def _evaluate_single_stock_raw(
             supp_ratio_val = m_dt.get('support_ratio', 0)
             vol_ratio_prev_val = m_dt.get('vol_ratio_vs_prev', 1.0)
             room_limit_val = m_dt.get('room_to_limit_pct', 0)
+            rsi_dt_val = float(m_dt.get("rsi", 58.0))
 
             is_limit_leader = ("상한가" in dtrade.get("label", "") or chg_pct >= 28.5)
             is_surge_leader = ("급등주도" in dtrade.get("label", "") or chg_pct >= 15.0)
@@ -505,22 +535,25 @@ def _evaluate_single_stock_raw(
                 reason_core = "장중 대규모 주도 수급이 집중되며 시초가를 폭발적으로 상향 돌파한 시장 주도 대장주입니다. 상한가 안착 시 홀딩, 장중 슈팅 시 분할 익절을 타겟합니다."
                 limit_criterion = f"상한가(+30%)까지 잔여 상승폭 +{room_limit_val:.1f}% 확보 (추가 상한가 터치 타겟)"
             else:
-                reason_summary = f"대금 {today_val_b_val:,.0f}억 유입 | 시초대비 {gain_from_open_val:+.1f}% 돌파 | 양봉지지 {supp_ratio_val:.0f}%"
-                reason_core = "장중 대규모 수급(거래대금)이 유입되며 시초가를 강력하게 상향 돌파하였고, 윗꼬리가 짧은 견고한 양봉 지지력을 유지하여 당일 장중 +5% 추가 슈팅 확률이 매우 높은 당일단타 주도주입니다."
-                limit_criterion = f"상한가(+30%)까지 잔여 상승폭 +{room_limit_val:.1f}% 확보 (목표 +5% 익절 공간 여유)"
+                reason_summary = f"대금 {today_val_b_val:,.0f}억 | 시초대비 {gain_from_open_val:+.1f}% | 양봉지지 {supp_ratio_val:.0f}% | RSI {rsi_dt_val:.1f}"
+                reason_core = "장중 검증된 주도 수급(거래대금 및 거래량 골든존)이 유입되며 시초가를 상향 돌파하고, 윗꼬리가 짧은 견고한 양봉 지지력(62%↑)과 건강한 RSI 모멘텀을 동시 충족한 고승률 당일단타 후보입니다."
+                limit_criterion = f"상한가(+30%)까지 잔여 상승폭 +{room_limit_val:.1f}% 확보 (1차 분할 +2.0% / 목표 +3.5%)"
 
             pm_ctx = params.get("premarket_ctx") or {}
             pm_regime = pm_ctx.get("regime", "중립")
             reason_criteria = [
                 f"당일 거래대금 {today_val_b_val:,.0f}억 원 유입 (최소 기준 {min_daytrade_val_b}억 원 충족)",
                 f"시초가 대비 {gain_from_open_val:+.1f}% 돌파 (유효 돌파 구간 +{intraday_gain_range[0]}% ~ +{intraday_gain_range[1]}% 충족)" if not is_surge_leader else f"시초가 대비 {gain_from_open_val:+.1f}% 강력 폭발 (초급등 대장주)",
-                f"장중 전일 거래량 대비 {vol_ratio_prev_val*100:.0f}% 돌파 (수급 집중 기준 {min_daytrade_vol_ratio*100:.0f}% 충족)",
-                f"당일 진폭 중 고점 지지율 {supp_ratio_val:.1f}% (윗꼬리 짧은 탄탄한 양봉 지지, 65% 이상 충족)",
+                f"장중 전일 거래량 대비 {vol_ratio_prev_val*100:.0f}% (최적 수급 구간 {min_daytrade_vol_ratio*100:.0f}%~{float(opt_max_vol_ratio or 3.5)*100:.0f}% 충족)",
+                f"RSI(14) 실측 {rsi_dt_val:.1f} (최적 모멘텀 구간 {float(opt_min_rsi or 52.0):.0f}~{float(opt_max_rsi or 76.0):.0f} 충족)",
+                f"당일 진폭 중 고점 지지율 {supp_ratio_val:.1f}% (윗꼬리 짧은 양봉 지지 62% 이상 충족)",
                 f"프리마켓 매크로 점검: 글로벌 체제 [{pm_regime}] 상태 연동",
                 limit_criterion
             ]
 
-            rule_note_str = dtrade.get("rule_note") if (is_limit_leader or is_surge_leader) else f"1단계: 09:00 시초가 갭하락(-0.8% 이하) 시 진입 취소 | 2단계: 현재가({close_p:,.0f}원) 진입 후 +2.0%~+2.5% 도달 시 50% 분할익절 및 본전스탑 상향 | 3단계: 최종목표(+5.0%) / 손절선({round(close_p*0.975):,.0f}원, -2.5%) / 15:15 종가 전량 청산"
+            dt_tp = float(dtrade.get("tp_pct", 3.5))
+            dt_sl = float(dtrade.get("sl_pct", 2.0))
+            rule_note_str = dtrade.get("rule_note") if (is_limit_leader or is_surge_leader) else f"1단계: 09:00 시초가 갭하락(-0.8% 이하) 시 진입 취소 | 2단계: 현재가({close_p:,.0f}원) 진입 후 +2.0% 도달 시 50% 분할익절 및 본전스탑 상향 | 3단계: 최종목표(+{dt_tp:.1f}%) / 손절선({round(close_p*(1-dt_sl/100.0)):,.0f}원, -{dt_sl:.1f}%) / 15:15 종가 전량 청산"
 
             return {
                 "code": code,
@@ -538,23 +571,23 @@ def _evaluate_single_stock_raw(
                 "volume": vol_p,
                 "timing_label": "장중 실시간 (상한가 대장)" if is_limit_leader else ("장중 실시간 (초급등 주도)" if is_surge_leader else "장중 실시간 (09:10~14:30)"),
                 "strategy_mode": "DAY_TRADE_5PCT",
-                "strategy_tag": "당일단타 (상한가 대장)" if is_limit_leader else ("당일단타 (초급등 주도)" if is_surge_leader else "당일단타 (당일 +5%)"),
+                "strategy_tag": "당일단타 (상한가 대장)" if is_limit_leader else ("당일단타 (초급등 주도)" if is_surge_leader else f"당일단타 (목표 +{dt_tp:.1f}%)"),
                 "premarket_regime": pm_regime,
                 "premarket_gap_guide": "장중 상한가 잔량 지지력 확인 후 익일 갭수익 공략" if is_limit_leader else "장중 09:10~14:30 실시간 수급 폭발 및 시초가 돌파 확인 후 진입",
                 "premarket_risk": pm_ctx.get("gap_risk", "보통 (중립)"),
                 "score": dtrade["score"],
                 "label": dtrade["label"],
-                "tp_pct": dtrade["tp_pct"],
-                "sl_pct": dtrade["sl_pct"],
+                "tp_pct": dt_tp,
+                "sl_pct": dt_sl,
                 "vol_ratio": vol_ratio_prev_val,
-                "rsi": 65.0,
+                "rsi": rsi_dt_val,
                 "ma_status": "상한가 잔량 유지 대장주" if is_limit_leader else "장중 수급폭발 돌파",
                 "rule_note": rule_note_str,
                 "reason_summary": reason_summary,
                 "reason_core": reason_core,
                 "reason_criteria": reason_criteria,
                 "breakdown": {
-                    "rsi_val": 65.0,
+                    "rsi_val": rsi_dt_val,
                     "ma_status": f"시초대비 {gain_from_open_val:+.1f}% 돌파봉",
                     "vol_ratio": vol_ratio_prev_val,
                     "bb_pct": supp_ratio_val / 100.0
@@ -562,7 +595,17 @@ def _evaluate_single_stock_raw(
             }
         elif "스나이퍼" in sc_mode:
             bm_for_eval = None if ignore_market_filter else bm_ohlcv
-            snp = evaluate_sniper_candidate(df_snp_eval, df_benchmark=bm_for_eval, min_daily_val_krw=min_val_krw_b * 100_000_000)
+            snp_min_rsi = max(50.0, min(60.0, float(opt_min_rsi or 52.0) - 2.0))
+            snp_max_rsi = min(75.0, max(68.0, float(opt_max_rsi or 72.0)))
+            snp_max_vol = max(3.5, float(opt_max_vol_ratio or 4.5))
+            snp = evaluate_sniper_candidate(
+                df_snp_eval,
+                df_benchmark=bm_for_eval,
+                min_daily_val_krw=min_val_krw_b * 100_000_000,
+                min_rsi=snp_min_rsi,
+                max_rsi=snp_max_rsi,
+                max_vol_ratio=snp_max_vol,
+            )
             if not snp or snp["metrics"]["disparity"] > max_disparity_val:
                 return None
 
@@ -628,14 +671,16 @@ def _evaluate_single_stock_raw(
             cb_val_b = m_cb.get("today_trading_val_억", 0)
             cb_ret = m_cb.get("day_return", 0)
             cb_hc = m_cb.get("high_close_ratio", 0)
+            cb_rsi = float(m_cb.get("rsi", 60.0))
+            cb_vol_r = float(m_cb.get("vol_ratio", 1.5))
 
-            reason_summary = f"당일대금 {cb_val_b:,.0f}억 폭발 | 당일 +{cb_ret:.1f}% | 고가마감 {cb_hc:.1f}%"
+            reason_summary = f"당일대금 {cb_val_b:,.0f}억 폭발 | 당일 +{cb_ret:.1f}% | 고가마감 {cb_hc:.1f}% | RSI {cb_rsi:.1f}"
             reason_core = "장마감 시점(15:20) 대규모 주도 거래대금과 함께 종가를 최고가 부근으로 마감하여, 익일 09:00 시초가 갭상승 및 장초반 슈팅(+1.5% 이상) 청산 확률이 극대화된 종가배팅 후보입니다."
             reason_criteria = [
                 f"당일 거래대금 {cb_val_b:,.0f}억 원 폭발 (기준 {min_today_val_b}억 원 이상 시장 주도 수급)",
                 f"당일 주가 +{cb_ret:.1f}% 장대양봉 마감 (기준 +{min_day_ret_val:.1f}% 이상 충족)",
-                f"당일 고점 대비 종가 지지율 {cb_hc:.1f}% (기준 82% 이상, 장마감까지 차익실현 없는 탄탄한 종가)",
-                "5일선 및 20일선 상단 돌파 (단기 이평선 정배열 확인)"
+                f"당일 고점 대비 종가 지지율 {cb_hc:.1f}% (기준 75% 이상, 장마감까지 차익실현 없는 탄탄한 종가)",
+                f"RSI(14) 실측 {cb_rsi:.1f} · 거래량 20일 대비 {cb_vol_r:.2f}배 (5·20일선 상단 정배열)"
             ]
 
             return {
@@ -659,18 +704,18 @@ def _evaluate_single_stock_raw(
                 "label": cbet["label"],
                 "tp_pct": cbet["tp_pct"],
                 "sl_pct": cbet["sl_pct"],
-                "vol_ratio": 2.0,
-                "rsi": 65.0,
+                "vol_ratio": cb_vol_r,
+                "rsi": cb_rsi,
                 "ma_status": "5·20일선 상단 고가마감",
                 "rule_note": "1단계: 15:20 종가 분할 진입 | 2단계: 익일 09:00 시초가 갭상승(+1.5% 이상) 즉시 50% 분할 익절 | 3단계: 장초반 +3.0% 잔여 익절 / 손절선 -1.8% 준수",
                 "reason_summary": reason_summary,
                 "reason_core": reason_core,
                 "reason_criteria": reason_criteria,
                 "breakdown": {
-                    "rsi_val": 65.0,
+                    "rsi_val": cb_rsi,
                     "ma_status": "주도주 고가마감",
-                    "vol_ratio": 2.5,
-                    "bb_pct": 0.8
+                    "vol_ratio": cb_vol_r,
+                    "bb_pct": cb_hc / 100.0
                 }
             }
         elif "5% 급등" in sc_mode or "5% 돌파" in sc_mode:
@@ -727,14 +772,14 @@ def _evaluate_single_stock_raw(
                 "tp_pct": s5["tp_pct"],
                 "sl_pct": s5["sl_pct"],
                 "vol_ratio": m_s5.get("vol_ratio", 3.0),
-                "rsi": 70.0,
+                "rsi": float(m_s5.get("rsi", 65.0)),
                 "ma_status": "신고가/상한가 돌파",
                 "rule_note": "1단계: 전일 15:20 종가 분할 매수 | 2단계: 1~2일 내 장중 +2.5% 도달 시 50% 분할 익절 및 본전스탑 상향 | 3단계: 최종 +5.0% 전량 익절 / 손절선 -4.0% 준수",
                 "reason_summary": reason_summary,
                 "reason_core": reason_core,
                 "reason_criteria": reason_criteria,
                 "breakdown": {
-                    "rsi_val": 70.0,
+                    "rsi_val": float(m_s5.get("rsi", 65.0)),
                     "ma_status": "주도주 상한가/급등돌파",
                     "vol_ratio": m_s5.get("vol_ratio", 3.0),
                     "bb_pct": 0.95
@@ -758,6 +803,13 @@ def _evaluate_single_stock_raw(
                 return None
 
             if score < min_screener_score or vol_ratio < min_vol_surge:
+                return None
+            rsi_gen = float(score_res["breakdown"].get("rsi_val", 50.0))
+            if opt_max_vol_ratio is not None and vol_ratio > max(3.5, float(opt_max_vol_ratio)):
+                return None
+            if opt_min_rsi is not None and rsi_gen < float(opt_min_rsi):
+                return None
+            if opt_max_rsi is not None and rsi_gen > float(opt_max_rsi):
                 return None
             if require_ma_align and ("정배열" not in ma_status and "골든" not in ma_status):
                 return None

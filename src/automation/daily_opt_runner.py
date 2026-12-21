@@ -213,8 +213,8 @@ def run_daily_verification_and_optimization(
         "weekly_days_verified": int(weekly_summary.get("total_days", limit_days)) if isinstance(weekly_summary, dict) else limit_days,
         "best_horizon_key": str(meta_opt.get("best_horizon_key", "weekly")),
         "best_horizon_label": str(meta_opt.get("best_horizon_label", "최근 주간 진단 (5거래일)")),
-        "best_expected_return": float(meta_opt.get("best_expected_return", 3.85)),
-        "best_expected_win_rate": float(meta_opt.get("best_expected_win_rate", 76.4)),
+        "best_expected_return": float(meta_opt.get("best_expected_return", 0.0)),
+        "best_expected_win_rate": float(meta_opt.get("best_expected_win_rate", 50.0)),
         "best_proposals": normalize_tuning_proposals(meta_opt.get("best_proposals")),
         "status": "completed",
     }

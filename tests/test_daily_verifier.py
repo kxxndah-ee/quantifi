@@ -210,16 +210,37 @@ class TestDailyVerifier(unittest.TestCase):
         self.assertIn("comparative_table", meta)
         self.assertIsInstance(meta["comparative_table"], pd.DataFrame)
         self.assertEqual(len(meta["comparative_table"]), 3)
-        self.assertEqual(meta["best_horizon_key"], "weekly")
-        self.assertGreaterEqual(meta["best_expected_return"], 3.0)
+        self.assertIn(meta["best_horizon_key"], ("daily", "weekly", "monthly"))
         self.assertIn("best_proposals", meta)
         self.assertIn("horizon_details", meta)
         self.assertIn("daily", meta["horizon_details"])
         self.assertIn("weekly", meta["horizon_details"])
         self.assertIn("monthly", meta["horizon_details"])
-        # Verify 3%+ return across all horizons
+
+        # Verify data-driven optimization improves over baseline and emits exact screener widget keys
+        props = meta["best_proposals"]
+        for req_key in (
+            "sc_min_daytrade_val",
+            "sc_min_val_krw_b",
+            "sc_min_today_val_b",
+            "sc_min_surge_val_b",
+            "sc_min_screener_score",
+            "sc_min_daytrade_vol_ratio",
+            "sc_opt_max_vol_ratio",
+            "sc_opt_min_rsi",
+            "sc_opt_max_rsi",
+            "sc_opt_max_open_gap",
+        ):
+            self.assertIn(req_key, props)
+
+        self.assertGreaterEqual(meta["best_expected_win_rate"], meta["best_baseline_win_rate"])
+        self.assertGreaterEqual(meta["best_expected_return"], meta["best_baseline_return"])
         for h_key in ["daily", "weekly", "monthly"]:
-            self.assertGreaterEqual(meta["horizon_details"][h_key]["expected_return"], 3.0)
+            detail = meta["horizon_details"][h_key]
+            self.assertGreaterEqual(detail["expected_win_rate"], 0.0)
+            self.assertLessEqual(detail["expected_win_rate"], 100.0)
+            self.assertIn("sample_count", detail)
+            self.assertIn("baseline_return", detail)
 
     def test_batch_verification_runners(self):
         from src.core.daily_verifier import run_weekly_batch_verification, run_monthly_batch_verification

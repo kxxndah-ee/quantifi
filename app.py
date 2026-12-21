@@ -5631,11 +5631,11 @@ with _tab1_screener_ctx:
                     "slot_id": "dt_slot_0",
                     "highlight_idx": 0,
                     "val": 100,
-                    "gain": (2.5, 10.0),
-                    "vol": 0.5,
-                    "badge_desc": "거래대금 100억↑ · 시초대비 +2.5%~+10.0% · 전일대비 거래량 0.5배↑",
+                    "gain": (2.5, 9.0),
+                    "vol": 0.9,
+                    "badge_desc": "거래대금 100억↑ · 시초대비 +2.5%~+9.0% · 전일대비 거래량 0.9배↑",
                     "tip": "장초반 수급 폭발 주도주 빠른 포착 및 익절 공간 확보",
-                    "params": {"min_daytrade_val_b": 100, "intraday_gain_range": (2.5, 10.0), "min_daytrade_vol_ratio": 0.5}
+                    "params": {"min_daytrade_val_b": 100, "intraday_gain_range": (2.5, 9.0), "min_daytrade_vol_ratio": 0.9}
                 }
             elif 940 <= cur_hm < 1100:
                 return {
@@ -5643,11 +5643,11 @@ with _tab1_screener_ctx:
                     "slot_id": "dt_slot_1",
                     "highlight_idx": 1,
                     "val": 150,
-                    "gain": (3.0, 12.0),
-                    "vol": 0.6,
-                    "badge_desc": "거래대금 150억↑ · 시초대비 +3.0%~+12.0% · 거래량 0.6배↑",
+                    "gain": (2.5, 9.5),
+                    "vol": 1.0,
+                    "badge_desc": "거래대금 150억↑ · 시초대비 +2.5%~+9.5% · 거래량 1.0배↑",
                     "tip": "당일 최고 승률 구간: 주도주 2차 파동 돌파 적중률 극대화",
-                    "params": {"min_daytrade_val_b": 150, "intraday_gain_range": (3.0, 12.0), "min_daytrade_vol_ratio": 0.6}
+                    "params": {"min_daytrade_val_b": 150, "intraday_gain_range": (2.5, 9.5), "min_daytrade_vol_ratio": 1.0}
                 }
             elif 1100 <= cur_hm < 1300:
                 return {
@@ -5655,11 +5655,11 @@ with _tab1_screener_ctx:
                     "slot_id": "dt_slot_2",
                     "highlight_idx": 2,
                     "val": 200,
-                    "gain": (4.0, 15.0),
-                    "vol": 0.7,
-                    "badge_desc": "거래대금 200억↑ · 시초대비 +4.0%~+15.0% · 거래량 0.7배↑",
+                    "gain": (3.0, 10.0),
+                    "vol": 1.1,
+                    "badge_desc": "거래대금 200억↑ · 시초대비 +3.0%~+10.0% · 거래량 1.1배↑",
                     "tip": "점심 거래소강: 탄탄하게 지지받는 최상위 대장주만 선별",
-                    "params": {"min_daytrade_val_b": 200, "intraday_gain_range": (4.0, 15.0), "min_daytrade_vol_ratio": 0.7}
+                    "params": {"min_daytrade_val_b": 200, "intraday_gain_range": (3.0, 10.0), "min_daytrade_vol_ratio": 1.1}
                 }
             elif 1300 <= cur_hm < 1430:
                 return {
@@ -5667,11 +5667,11 @@ with _tab1_screener_ctx:
                     "slot_id": "dt_slot_3",
                     "highlight_idx": 3,
                     "val": 200,
-                    "gain": (4.5, 18.0),
-                    "vol": 0.8,
-                    "badge_desc": "거래대금 200억↑ · 시초대비 +4.5%~+18.0% · 거래량 0.8배↑",
+                    "gain": (3.5, 12.0),
+                    "vol": 1.1,
+                    "badge_desc": "거래대금 200억↑ · 시초대비 +3.5%~+12.0% · 거래량 1.1배↑",
                     "tip": "상한가/VI 직행 추진력을 갖춘 최상위 주도주 공략",
-                    "params": {"min_daytrade_val_b": 200, "intraday_gain_range": (4.5, 18.0), "min_daytrade_vol_ratio": 0.8}
+                    "params": {"min_daytrade_val_b": 200, "intraday_gain_range": (3.5, 12.0), "min_daytrade_vol_ratio": 1.1}
                 }
             elif 1430 <= cur_hm < 1535:
                 return {
@@ -5679,23 +5679,23 @@ with _tab1_screener_ctx:
                     "slot_id": "dt_slot_4",
                     "highlight_idx": 4,
                     "val": 200,
-                    "gain": (3.0, 15.0),
-                    "vol": 0.6,
+                    "gain": (3.0, 10.0),
+                    "vol": 1.0,
                     "badge_desc": "신규 진입 중단 권장 (보유분 15:15 전량 청산 집중)",
                     "tip": "신규 매수는 마감 직전 '5% 급등 타겟' 또는 '종가배팅' 권장",
-                    "params": {"min_daytrade_val_b": 200, "intraday_gain_range": (3.0, 15.0), "min_daytrade_vol_ratio": 0.6}
+                    "params": {"min_daytrade_val_b": 200, "intraday_gain_range": (3.0, 10.0), "min_daytrade_vol_ratio": 1.0}
                 }
             else:
                 return {
                     "slot_name": "장외/마감 정산 (내일 실전 준비)",
                     "slot_id": "dt_slot_off",
                     "highlight_idx": 1,
-                    "val": 100,
-                    "gain": (2.5, 15.0),
-                    "vol": 0.5,
-                    "badge_desc": "골든타임 권장값 (거래대금 100억↑ · 시초대비 +2.5%~+15.0%)",
+                    "val": 150,
+                    "gain": (2.5, 9.0),
+                    "vol": 1.0,
+                    "badge_desc": "최적화 권장값 (거래대금 150억↑ · 시초대비 +2.5%~+9.0% · 거래량 1.0배↑)",
                     "tip": "마감 데이터 기준 최적 스크리닝 및 내일 장초반 준비",
-                    "params": {"min_daytrade_val_b": 100, "intraday_gain_range": (2.5, 15.0), "min_daytrade_vol_ratio": 0.5}
+                    "params": {"min_daytrade_val_b": 150, "intraday_gain_range": (2.5, 9.0), "min_daytrade_vol_ratio": 1.0}
                 }
         elif "스나이퍼" in strategy_mode:
             if 830 <= cur_hm < 900:
@@ -6189,14 +6189,16 @@ with _tab1_screener_ctx:
                     key="sc_intraday_gain_range"
                 )
             with sc_c5:
-                cur_vol = st.session_state.get("sc_min_daytrade_vol_ratio", rec_time.get("vol", 0.5))
+                cur_vol = float(st.session_state.get("sc_min_daytrade_vol_ratio", rec_time.get("vol", 1.0)))
+                cur_vol = min(2.5, max(0.5, cur_vol))
+                st.session_state["sc_min_daytrade_vol_ratio"] = cur_vol
                 min_daytrade_vol_ratio = st.slider(
                     "전일대비 거래량 비율",
-                    0.3, 1.5,
+                    0.5, 2.5,
                     value=cur_vol,
                     step=0.1,
                     format="%.1f배 이상",
-                    help="권장 설정: 최소 0.5배(50%) 이상 | 거래량 폭발 대장주 0.8배 이상",
+                    help="권장 설정: 최소 1.0배(100%) 이상 (저거래량 노이즈 차단 · 최적화 자동 반영)",
                     key="sc_min_daytrade_vol_ratio"
                 )
                 cur_ign = st.session_state.get("sc_ignore_market_filter", False)
@@ -6334,8 +6336,12 @@ with _tab1_screener_ctx:
                 "target_market": target_market,
                 "sc_scope": sc_scope,
                 "min_daytrade_val_b": min_daytrade_val_b if "당일 단타" in sc_mode else 100,
-                "intraday_gain_range": intraday_gain_range if "당일 단타" in sc_mode else (2.5, 12.0),
-                "min_daytrade_vol_ratio": min_daytrade_vol_ratio if "당일 단타" in sc_mode else 0.5,
+                "intraday_gain_range": intraday_gain_range if "당일 단타" in sc_mode else (2.5, 9.0),
+                "min_daytrade_vol_ratio": min_daytrade_vol_ratio if "당일 단타" in sc_mode else 1.0,
+                "opt_max_vol_ratio": float(st.session_state.get("sc_opt_max_vol_ratio", 3.5)),
+                "opt_min_rsi": float(st.session_state.get("sc_opt_min_rsi", 55.0)),
+                "opt_max_rsi": float(st.session_state.get("sc_opt_max_rsi", 75.0)),
+                "opt_max_open_gap": st.session_state.get("sc_opt_max_open_gap", None),
                 "min_val_krw_b": min_val_krw_b if ("스나이퍼" in sc_mode or "장전 시초가" in sc_mode or "08:00~09:00" in sc_mode) else 100,
                 "max_disparity_val": max_disparity_val if ("스나이퍼" in sc_mode or "장전 시초가" in sc_mode or "08:00~09:00" in sc_mode) else 103.5,
                 "ignore_market_filter": bool(ignore_market_filter or st.session_state.get("sc_ignore_market_filter", False)),
@@ -7978,7 +7984,7 @@ def render_unified_verification_and_tuning_section():
                         [검증&최적화 완료] AI 최고 추천 주기({h_lbl}) 파라미터가 스크리너(1번 탭)에 반영되었습니다!
                     </span>
                     <span style="font-size:0.80rem; font-weight:700; background:#DCFCE7; color:#166534; padding:2px 8px; border-radius:4px; border:1px solid #BBF7D0;">
-                        예상 순수익률: +{e_ret:.2f}% | 예상 승률: {e_win:.1f}%
+                        실측 순수익률: {e_ret:+.2f}% | 실측 승률: {e_win:.1f}%
                     </span>
                 </div>
                 <div style="font-size:0.78rem; color:#166534; margin-top:4px;">

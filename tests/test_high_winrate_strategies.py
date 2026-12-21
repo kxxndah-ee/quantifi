@@ -253,9 +253,68 @@ class TestHighWinRateStrategies(unittest.TestCase):
         )
         self.assertIsNotNone(cand)
         self.assertEqual(cand["strategy"], "DAY_TRADE_5PCT")
-        self.assertEqual(cand["tp_pct"], 5.0)
-        self.assertEqual(cand["sl_pct"], 2.5)
+        self.assertEqual(cand["tp_pct"], 3.5)
+        self.assertEqual(cand["sl_pct"], 2.0)
+        self.assertIn("rsi", cand["metrics"])
         self.assertIn("15:15", cand["exit_time"])
+
+    def test_intraday_daytrade_quality_guardrails(self):
+        dates = pd.date_range("2024-01-01", periods=40, freq="B")
+        # Oscillating series with realistic RSI (~58-65)
+        base = [20000.0 + (i % 4) * 200.0 + i * 25.0 for i in range(40)]
+        df = pd.DataFrame({
+            "Open": [p * 0.995 for p in base],
+            "High": [p * 1.01 for p in base],
+            "Low": [p * 0.99 for p in base],
+            "Close": base,
+            "Volume": [1_000_000] * 40,
+        }, index=dates)
+
+        # 1) Upper-shadow distribution candle (support_ratio < 0.62) must be rejected
+        df_wick = df.copy()
+        prev_c = df_wick.iloc[-2]["Close"]
+        df_wick.iloc[-1, df_wick.columns.get_loc("Open")] = prev_c * 1.005
+        df_wick.iloc[-1, df_wick.columns.get_loc("Low")] = prev_c * 1.000
+        df_wick.iloc[-1, df_wick.columns.get_loc("High")] = prev_c * 1.120
+        df_wick.iloc[-1, df_wick.columns.get_loc("Close")] = prev_c * 1.050  # support_ratio ~ 0.417
+        df_wick.iloc[-1, df_wick.columns.get_loc("Volume")] = 1_500_000
+        self.assertIsNone(
+            evaluate_intraday_daytrade_candidate(df_wick, min_today_val_krw=10_000_000_000)
+        )
+
+        # 2) Climax volume blow-off (> max_vol_ratio) must be rejected for normal daytrade
+        df_climax = df.copy()
+        df_climax.iloc[-1, df_climax.columns.get_loc("Open")] = prev_c * 1.005
+        df_climax.iloc[-1, df_climax.columns.get_loc("Low")] = prev_c * 1.000
+        df_climax.iloc[-1, df_climax.columns.get_loc("High")] = prev_c * 1.060
+        df_climax.iloc[-1, df_climax.columns.get_loc("Close")] = prev_c * 1.055
+        df_climax.iloc[-1, df_climax.columns.get_loc("Volume")] = 5_000_000  # 5.0x > 3.5x
+        self.assertIsNone(
+            evaluate_intraday_daytrade_candidate(
+                df_climax,
+                min_today_val_krw=10_000_000_000,
+                max_vol_ratio=3.5,
+            )
+        )
+
+        # 3) Clean golden-zone candle passes and computes real RSI (not hardcoded 65.0)
+        df_good = df.copy()
+        df_good.iloc[-1, df_good.columns.get_loc("Open")] = prev_c * 1.005
+        df_good.iloc[-1, df_good.columns.get_loc("Low")] = prev_c * 1.000
+        df_good.iloc[-1, df_good.columns.get_loc("High")] = prev_c * 1.060
+        df_good.iloc[-1, df_good.columns.get_loc("Close")] = prev_c * 1.055
+        df_good.iloc[-1, df_good.columns.get_loc("Volume")] = 1_800_000  # 1.8x in [1.0, 3.5]
+        good = evaluate_intraday_daytrade_candidate(
+            df_good,
+            min_today_val_krw=10_000_000_000,
+            min_vol_ratio=1.0,
+            max_vol_ratio=3.5,
+            min_rsi=50.0,
+            max_rsi=80.0,
+        )
+        self.assertIsNotNone(good)
+        self.assertNotEqual(good["metrics"]["rsi"], 65.0)
+        self.assertGreaterEqual(good["metrics"]["rsi"], 50.0)
 
     def test_intraday_daytrade_candidate_rejection_low_gain(self):
         dates = pd.date_range("2024-01-01", periods=40, freq="B")

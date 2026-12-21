@@ -63,7 +63,10 @@ def evaluate_market_regime(df_benchmark: pd.DataFrame, as_of_date: Optional[str]
 def evaluate_sniper_candidate(
     df: pd.DataFrame,
     df_benchmark: Optional[pd.DataFrame] = None,
-    min_daily_val_krw: float = 10_000_000_000  # 100억~300억 원
+    min_daily_val_krw: float = 10_000_000_000,  # 100억~300억 원
+    min_rsi: float = 50.0,
+    max_rsi: float = 72.0,
+    max_vol_ratio: float = 4.5,
 ) -> Optional[Dict[str, Any]]:
     """
     Evaluates Sniper Mode criteria on day T close (Point-in-Time):
@@ -71,8 +74,9 @@ def evaluate_sniper_candidate(
     2. High liquidity: 20d avg trading value >= min_daily_val_krw
     3. Moving average alignment: MA5 > MA20
     4. Disparity (이격도): 98% <= Close / MA20 <= 103.5% (healthy pullback at support)
-    5. RSI: 45 <= RSI14 <= 65 (healthy momentum, not overbought)
-    6. Volume: VolRatio >= 1.2 (volume expanding on support)
+    5. RSI: 50 <= RSI14 <= 72 (healthy positive momentum, avoiding weak drift & blow-off)
+    6. Volume: 1.2 <= VolRatio <= 4.5 (expanding support volume without climax exhaustion)
+    7. Bullish rebound bar: Close >= Open (confirms real support bounce)
     """
     if df is None or len(df) < 60:
         return None
@@ -90,6 +94,7 @@ def evaluate_sniper_candidate(
 
     row = df_ind.iloc[-1]
     close = float(row["Close"])
+    open_p = float(row.get("Open", close))
     ma5 = float(row["MA5"])
     ma20 = float(row["MA20"])
     rsi = float(row["RSI14"])
@@ -105,16 +110,16 @@ def evaluate_sniper_candidate(
     if not (98.0 <= disparity <= 103.5):
         return None
 
-    # 4. MA Alignment
-    if not (ma5 > ma20):
+    # 4. MA Alignment & bullish/doji support rebound confirmation
+    if not (ma5 > ma20) or close < open_p:
         return None
 
-    # 5. RSI zone
-    if not (45.0 <= rsi <= 68.0):
+    # 5. RSI zone (empirically eliminates weak RSI < 50 negative-expectancy drift)
+    if not (min_rsi <= rsi <= max_rsi):
         return None
 
-    # 6. Volume ratio
-    if vol_ratio < 1.2:
+    # 6. Volume ratio (eliminates both low-volume noise and climax blow-off tops)
+    if vol_ratio < 1.2 or vol_ratio > max_vol_ratio:
         return None
 
     # 7. Drawdown from 20-day high: Disqualify severe downtrend / falling knives
@@ -193,17 +198,30 @@ def evaluate_closing_bet_candidate(
     if day_return < 3.0:
         return None
 
-    # 3. High-Close ratio (close in top 30% of day range)
+    # 3. High-Close ratio (close in top 25% of day range to reject heavy upper shadows)
     high_close_ratio = (close_p - low_p) / (high_p - low_p)
-    if high_close_ratio < 0.70:
+    if high_close_ratio < 0.75:
         return None
+
+    # Compute real RSI(14) and volume ratio instead of downstream hardcoded placeholders
+    rsi_val = 60.0
+    if len(df) >= 15:
+        try:
+            rsi_series = calculate_rsi(df["Close"], 14)
+            last_rsi = float(rsi_series.iloc[-1])
+            if not np.isnan(last_rsi):
+                rsi_val = last_rsi
+        except Exception:
+            pass
+    vol20_avg = float(df["Volume"].tail(20).mean()) if len(df) >= 5 else vol_p
+    vol_ratio_cb = (vol_p / vol20_avg) if vol20_avg > 0 else 1.0
 
     # Market regime check with alpha leader exception for massive volume breakouts / limit-up stocks
     if df_benchmark is not None:
         last_date = df.index[-1].strftime("%Y-%m-%d") if hasattr(df.index[-1], "strftime") else str(df.index[-1])[:10]
         mkt_ok, _, _ = evaluate_market_regime(df_benchmark, as_of_date=last_date)
         if not mkt_ok:
-            is_alpha_leader = (today_val >= 30_000_000_000 and day_return >= 8.0 and high_close_ratio >= 0.70)
+            is_alpha_leader = (today_val >= 30_000_000_000 and day_return >= 8.0 and high_close_ratio >= 0.75)
             if not is_alpha_leader:
                 return None
 
@@ -221,6 +239,8 @@ def evaluate_closing_bet_candidate(
 
     is_limit_up = (day_return >= 28.5 or close_p >= prev_close * 1.295)
     is_super_breakout = (day_return >= 15.0 or today_val >= 80_000_000_000)
+    if rsi_val < 50.0 and not is_limit_up:
+        return None
 
     if is_limit_up:
         score_val = 98.0
@@ -253,6 +273,8 @@ def evaluate_closing_bet_candidate(
             "day_return": round(day_return, 2),
             "today_trading_val_억": round(today_val / 1e8, 1),
             "high_close_ratio": round(high_close_ratio * 100, 1),
+            "rsi": round(rsi_val, 1),
+            "vol_ratio": round(vol_ratio_cb, 2),
             "candle_type": candle_desc,
         }
     }
@@ -382,6 +404,18 @@ def evaluate_5pct_surge_candidate(
     is_limit_up = (day_return >= 28.5 or close_p >= prev_close * 1.295)
     is_super_breakout = (day_return >= 18.0 or today_val >= 80_000_000_000)
 
+    rsi_s5 = 65.0
+    if len(df) >= 15:
+        try:
+            rsi_series = calculate_rsi(df["Close"], 14)
+            last_rsi = float(rsi_series.iloc[-1])
+            if not np.isnan(last_rsi):
+                rsi_s5 = last_rsi
+        except Exception:
+            pass
+    vol20_s5 = float(df["Volume"].tail(20).mean()) if len(df) >= 5 else vol_p
+    vol_ratio_s5 = (vol_p / vol20_s5) if vol20_s5 > 0 else 1.0
+
     if is_limit_up:
         score_val = 98.0
     elif is_super_breakout:
@@ -412,6 +446,8 @@ def evaluate_5pct_surge_candidate(
             "day_return": round(day_return, 2),
             "today_trading_val_억": round(today_val / 1e8, 1),
             "high_close_ratio": round(high_close_ratio * 100, 1),
+            "rsi": round(rsi_s5, 1),
+            "vol_ratio": round(vol_ratio_s5, 2),
             "candle_type": candle_desc,
         }
     }
@@ -485,17 +521,21 @@ def evaluate_intraday_daytrade_candidate(
     df_benchmark: Optional[pd.DataFrame] = None,
     min_today_val_krw: float = 20_000_000_000,
     min_intraday_gain: float = 3.0,
-    max_intraday_gain: float = 9.0
+    max_intraday_gain: float = 9.0,
+    min_vol_ratio: float = 0.80,
+    max_vol_ratio: Optional[float] = None,
+    min_rsi: Optional[float] = None,
+    max_rsi: Optional[float] = None,
+    max_open_gap: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Evaluates '실시간 당일 단타 5% 돌파 모드 (Real-time Day Trading Mode)':
+    Evaluates '실시간 당일 단타 돌파 모드 (Real-time Day Trading Mode)':
     1. Market Regime: KODEX 200 > 20MA (하락장 시스템적 매수 차단)
-    2. Intraday Session: evaluated during 09:10 ~ 14:30
-    3. Liquidity Spike: today's trading value >= min_today_val_krw (200억~300억 이상 유입)
-    4. Volume Explosion: today_volume / prev_day_volume >= 0.50
-    5. Momentum Zone: (Close - Open) / Open * 100 between +3.0% and +9.0%
-    6. Solid Body: Close > Open, and (Close - Low) / (High - Low) >= 0.50
-    7. Targets: Take Profit +5.0% from entry, Stop Loss -2.5%, Exit all at 15:15 market close!
+    2. Liquidity Spike: today's trading value >= min_today_val_krw
+    3. Volume Quality: today_volume / prev_day_volume >= min_vol_ratio (and <= max_vol_ratio to avoid climax tops)
+    4. Momentum & RSI Quality: real RSI(14) golden zone (blocks weak RSI drift & parabolic blow-off)
+    5. Solid Bullish Structure: Close > Open, (Close - Low) / (High - Low) >= 0.62 (filters upper-shadow traps)
+    6. Realistic Targets: Normal daytrade TP +3.5% (1st partial/trailing +2.0%), SL -2.0%; Limit/Surge leaders TP +5.0% / SL -3.0%.
     """
     if df is None or len(df) < 1:
         return None
@@ -519,45 +559,81 @@ def evaluate_intraday_daytrade_candidate(
     if today_val < min_today_val_krw:
         return None
 
-    # Day return
+    # Day return & open gap
     day_return = ((close_p - prev_close) / prev_close) * 100.0
     if day_return < 2.5:
         return None
+    open_gap_pct = ((open_p - prev_close) / prev_close) * 100.0
 
-    # 4. Volume explosion ratio vs yesterday
+    # 4. Volume explosion ratio vs yesterday (blocks low-volume noise < min_vol_ratio)
     vol_ratio_vs_prev = (vol_p / prev_vol) if prev_vol > 0 else 1.0
-    if vol_ratio_vs_prev < 0.50:
+    if vol_ratio_vs_prev < max(0.50, float(min_vol_ratio)):
         return None
 
-    # 5. Bullish candle structure (Close above midpoint of day range, allowing healthy volatility)
+    # 5. Bullish candle structure (Close in top 38% of day range to reject distribution upper shadows)
     high_low_range = high_p - low_p
     support_ratio = (close_p - low_p) / high_low_range if high_low_range > 0 else 0.5
-    if support_ratio < 0.50:
+    if close_p <= open_p or support_ratio < 0.62:
         return None
+
+    # Compute real RSI(14) and 20MA / 20d drawdown quality guards
+    rsi_val = 58.0
+    if len(df) >= 15:
+        try:
+            rsi_series = calculate_rsi(df["Close"], 14)
+            last_rsi = float(rsi_series.iloc[-1])
+            if not np.isnan(last_rsi):
+                rsi_val = last_rsi
+        except Exception:
+            pass
+
+    # Intraday gain & leader flags
+    gain_from_open = ((close_p - open_p) / open_p) * 100.0
+    limit_ceiling = prev_close * 1.295
+    is_at_limit = (close_p >= limit_ceiling or day_return >= 28.5)
+    is_super_surge = (
+        (gain_from_open > max_intraday_gain or day_return >= 15.0)
+        and day_return >= 12.0
+        and support_ratio >= 0.72
+        and vol_ratio_vs_prev >= 1.5
+    )
 
     # Market regime check with alpha leader exception for massive volume breakouts / limit-up stocks
     if df_benchmark is not None:
         last_date = df.index[-1].strftime("%Y-%m-%d") if hasattr(df.index[-1], "strftime") else str(df.index[-1])[:10]
         mkt_ok, _, _ = evaluate_market_regime(df_benchmark, as_of_date=last_date)
         if not mkt_ok:
-            is_alpha_leader = (today_val >= 25_000_000_000 and day_return >= 8.0 and support_ratio >= 0.50)
+            is_alpha_leader = (today_val >= 25_000_000_000 and day_return >= 8.0 and support_ratio >= 0.70)
             if not is_alpha_leader:
                 return None
 
-    # 2. Intraday gain from Open (시초가 대비 상승률)
-    gain_from_open = ((close_p - open_p) / open_p) * 100.0
-    limit_ceiling = prev_close * 1.295
-    is_at_limit = (close_p >= limit_ceiling or day_return >= 28.5)
-    is_super_surge = (gain_from_open > max_intraday_gain or day_return >= 15.0)
+    # Empirical quality guards for normal daytrade candidates (do not drop genuine limit-up / super-surge leaders)
+    if not (is_at_limit or is_super_surge):
+        if max_vol_ratio is not None and vol_ratio_vs_prev > float(max_vol_ratio):
+            return None
+        if min_rsi is not None and rsi_val < float(min_rsi):
+            return None
+        if max_rsi is not None and rsi_val > float(max_rsi):
+            return None
+        if max_open_gap is not None and open_gap_pct > float(max_open_gap):
+            return None
+        if len(df) >= 20:
+            ma20 = float(df["Close"].rolling(20).mean().iloc[-1])
+            high20 = float(df["High"].rolling(20).max().iloc[-1])
+            drawdown20 = ((close_p - high20) / high20) * 100.0 if high20 > 0 else 0.0
+            if drawdown20 <= -18.0 or (ma20 > 0 and close_p < ma20 * 0.96):
+                return None
 
     if not (min_intraday_gain <= gain_from_open <= max_intraday_gain):
-        # Allow upper-limit stocks and extreme momentum leaders to pass rather than being dropped
-        if not (is_super_surge and today_val >= min_today_val_krw and day_return >= 8.0):
+        # Allow genuine upper-limit stocks and high-conviction super-surge leaders to pass
+        if not (is_at_limit or (is_super_surge and today_val >= min_today_val_krw)):
             return None
 
     room_to_limit = max(0.0, ((prev_close * 1.30 - close_p) / close_p) * 100.0)
 
     if is_at_limit:
+        tp_pct = 5.0
+        sl_pct = 3.0
         target_tp_price = round(close_p * 1.05)
         target_sl_price = round(close_p * 0.97)
         score_val = 98.0
@@ -566,32 +642,33 @@ def evaluate_intraday_daytrade_candidate(
         candle_type_desc = "상한가 잔량 유지 / 초대형 거래대금 주도 대장주"
         rule_desc = f"현재가({close_p:,.0f}원) 상한가(+30%) 잔량 유지 확인 -> 익일 시초가 갭상승(+3%~+7%) 및 2차 슈팅 시 분할 익절 전략"
     elif is_super_surge:
+        tp_pct = 5.0
+        sl_pct = 3.0
         target_tp_price = round(min(close_p * 1.05, prev_close * 1.30))
-        target_sl_price = round(close_p * 0.965)
+        target_sl_price = round(close_p * 0.97)
         score_val = 97.0
         label_val = "초강세(급등주도)"
         tag_val = "실시간 초급등 돌파 주도주 (상한가 도전)"
         candle_type_desc = "시초대비 폭발적 급등 / 상한가 도전 대장주"
         rule_desc = f"현재가({close_p:,.0f}원) 거래대금 폭발 주도주 -> 상한가 안착 시 홀딩 후 익일 갭수익 청산, 밀릴 경우 분할 익절(+3%~+5%)"
     else:
-        target_tp_price = round(min(close_p * 1.05, limit_ceiling))
-        target_sl_price = round(close_p * 0.975)
-        supp_pts = max(0.0, (support_ratio - 0.50) * 14.0)
-        vol_pts = min(4.5, max(0.0, (vol_ratio_vs_prev - 0.50) * 1.5))
+        tp_pct = 3.5
+        sl_pct = 2.0
+        target_tp_price = round(min(close_p * (1.0 + tp_pct / 100.0), limit_ceiling))
+        target_sl_price = round(close_p * (1.0 - sl_pct / 100.0))
+        supp_pts = max(0.0, (support_ratio - 0.62) * 18.0)
+        vol_pts = min(4.5, max(0.0, (min(vol_ratio_vs_prev, 3.0) - 0.80) * 2.0))
+        rsi_pts = 2.5 if (58.0 <= rsi_val <= 74.0) else (0.5 if (52.0 <= rsi_val < 58.0) else -1.5)
         val_pts = min(3.0, (today_val / 1e8) / 400.0)
         room_pts = 1.5 if room_to_limit >= 12.0 else (0.5 if room_to_limit >= 6.0 else -1.5)
-        open_gap_pct = ((open_p - prev_close) / prev_close) * 100.0
-        gap_pen = -3.5 if (open_gap_pct >= 9.0 and vol_ratio_vs_prev < 2.5 and gain_from_open < 5.0) else (
-            -1.5 if (open_gap_pct >= 7.0 and vol_ratio_vs_prev < 2.0 and gain_from_open < 4.5) else 0.0
+        gap_pen = -3.5 if (open_gap_pct >= 7.0 and vol_ratio_vs_prev < 2.5 and gain_from_open < 5.0) else (
+            -1.5 if (open_gap_pct >= 4.0 and vol_ratio_vs_prev < 1.8 and gain_from_open < 4.0) else 0.0
         )
-        score_val = round(min(96.5, max(78.0, 81.0 + supp_pts + vol_pts + val_pts + room_pts + gap_pen)), 1)
+        score_val = round(min(96.5, max(78.0, 80.0 + supp_pts + vol_pts + rsi_pts + val_pts + room_pts + gap_pen)), 1)
         label_val = "강세(당일단타)"
-        tag_val = "실시간 당일단타 (당일 +5% 돌파)"
+        tag_val = "실시간 당일단타 (+3.5% 타겟)"
         candle_type_desc = "수급 폭발 장중 시초가 돌파봉"
-        rule_desc = f"현재가({close_p:,.0f}원) 즉시 매수 -> 당일 장중 목표가({target_tp_price:,.0f}원, +5%) 즉시 익절 / 손절선({target_sl_price:,.0f}원, -2.5%) / 15:15 종가 전량 청산 (No Overnight!)"
-
-    tp_pct = 5.0
-    sl_pct = 2.5
+        rule_desc = f"현재가({close_p:,.0f}원) 진입 -> +2.0% 도달 시 50% 분할익절 및 본전스탑 -> 최종 목표가({target_tp_price:,.0f}원, +3.5%) / 손절선({target_sl_price:,.0f}원, -2.0%) / 15:15 전량 청산"
 
     return {
         "strategy": "DAY_TRADE_5PCT",
@@ -600,15 +677,17 @@ def evaluate_intraday_daytrade_candidate(
         "label": label_val,
         "tp_pct": tp_pct,
         "sl_pct": sl_pct,
+        "partial_tp_pct": 2.0,
         "entry_price": close_p,
         "target_tp_price": target_tp_price,
         "target_sl_price": target_sl_price,
         "entry_time": "장중 09:10~14:30 실시간 돌파 시 (현재 분석 시점)",
-        "exit_time": "당일 장중 +5% 도달 시 즉시 익절 / 15:15 종가 전량 청산",
+        "exit_time": f"당일 장중 +{tp_pct:.1f}% 도달 시 익절 (+2.0% 분할익절) / 15:15 종가 전량 청산",
         "rule_note": rule_desc,
         "metrics": {
             "close": close_p,
             "open": open_p,
+            "open_gap_pct": round(open_gap_pct, 2),
             "gain_from_open": round(gain_from_open, 2),
             "day_return": round(day_return, 2),
             "target_tp_price": target_tp_price,
@@ -617,6 +696,7 @@ def evaluate_intraday_daytrade_candidate(
             "today_trading_val_억": round(today_val / 1e8, 1),
             "vol_ratio_vs_prev": round(vol_ratio_vs_prev, 2),
             "support_ratio": round(support_ratio * 100, 1),
+            "rsi": round(rsi_val, 1),
             "candle_type": candle_type_desc,
         }
     }
