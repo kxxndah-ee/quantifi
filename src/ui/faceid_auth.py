@@ -225,7 +225,7 @@ export default function(component) {
         root.__qfRestoreAttempted = true;
         try {
             const savedTok = window.localStorage.getItem(cookieName);
-            if (savedTok && savedTok.startsWith("v1.")) {
+            if (savedTok && savedTok.startsWith("v2.")) {
                 setStateValue("auth_event", {
                     action: "restore_token",
                     token: savedTok,
@@ -600,7 +600,7 @@ export default function(component) {
     const action = String(data.action || "");
     const name = String(data.cookie_name || "quantifi_auth_session");
     const token = String(data.token || "");
-    const maxAge = Number(data.max_age) || 28800;
+    const maxAge = Number(data.max_age) || 32400;
     const sec = window.location.protocol === "https:" ? "; Secure" : "";
     if (action === "set" && token) {
         try {
@@ -656,7 +656,7 @@ def sync_auth_session_cookie(
     *,
     action: str,
     token: str = "",
-    max_age: int = 28800,
+    max_age: int = 32400,
     cookie_name: str = "quantifi_auth_session",
     key: str = "quantifi_auth_cookie_sync_v2",
 ) -> bool:

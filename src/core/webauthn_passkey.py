@@ -17,9 +17,22 @@ from urllib.parse import urlparse
 
 from src.database.models import get_db_connection, get_now_kst, init_db
 
-AUTH_SESSION_TTL_HOURS = 8
+AUTH_SESSION_TTL_HOURS = 9
 AUTH_SESSION_TTL_SECONDS = AUTH_SESSION_TTL_HOURS * 3600
 AUTH_COOKIE_NAME = "quantifi_auth_session"
+
+
+def get_server_boot_id() -> str:
+    """
+    Returns a cryptographically random ID scoped strictly to the current server OS process.
+    Survives normal page refreshes/WebSocket reconnects, but resets on every server reboot/restart
+    so rebooting the app immediately invalidates all prior session cookies/tokens.
+    """
+    boot_id = os.environ.get("_QUANTIFI_SERVER_BOOT_ID")
+    if not boot_id:
+        boot_id = secrets.token_hex(16)
+        os.environ["_QUANTIFI_SERVER_BOOT_ID"] = boot_id
+    return boot_id
 
 # NIST P-256 (secp256r1) domain parameters (FIPS 186-4)
 _P256_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
@@ -466,23 +479,28 @@ def format_secrets_toml_snippet(creds: List[Dict[str, Any]]) -> str:
     return f"PASSKEY_CREDENTIALS = '{escaped}'"
 
 
-def _derive_session_signing_key(secret_password: str) -> bytes:
-    return hashlib.sha256(f"quantifi-session-v1:{str(secret_password or '').strip()}".encode("utf-8")).digest()
+def _derive_session_signing_key(secret_password: str, boot_id: Optional[str] = None) -> bytes:
+    eff_boot = str(boot_id if boot_id is not None else get_server_boot_id()).strip()
+    return hashlib.sha256(
+        f"quantifi-session-v2:{str(secret_password or '').strip()}:{eff_boot}".encode("utf-8")
+    ).digest()
 
 
 def create_auth_session_token(
     secret_password: str,
     ttl_seconds: int = AUTH_SESSION_TTL_SECONDS,
     now_ts: Optional[int] = None,
+    boot_id: Optional[str] = None,
 ) -> Tuple[str, int]:
     """
-    Creates an HMAC-SHA256 signed session token valid for `ttl_seconds` (default: 8 hours).
-    Bound to `secret_password` so changing APP_PASSWORD immediately invalidates old sessions.
+    Creates an HMAC-SHA256 signed session token valid for `ttl_seconds` (default: 9 hours).
+    Bound to both `secret_password` and the current server process `boot_id`, so changing
+    APP_PASSWORD or rebooting the server immediately invalidates all existing sessions.
     """
     iat = int(now_ts if now_ts is not None else time.time())
     exp = iat + max(60, int(ttl_seconds))
-    body = f"v1.{iat}.{exp}"
-    key = _derive_session_signing_key(secret_password)
+    body = f"v2.{iat}.{exp}"
+    key = _derive_session_signing_key(secret_password, boot_id=boot_id)
     sig = hmac.new(key, body.encode("ascii"), hashlib.sha256).digest()
     token = f"{body}.{b64url_encode(sig)}"
     return token, exp
@@ -493,15 +511,17 @@ def verify_auth_session_token(
     secret_password: str,
     now_ts: Optional[int] = None,
     max_ttl_seconds: int = AUTH_SESSION_TTL_SECONDS,
+    boot_id: Optional[str] = None,
 ) -> Tuple[bool, Optional[int]]:
     """
-    Verifies an HMAC-SHA256 signed session token and enforces strict expiration.
+    Verifies an HMAC-SHA256 signed session token bound to the current server boot ID
+    and enforces strict 9-hour expiration.
     Returns `(is_valid, exp_timestamp)`.
     """
     if not token or not isinstance(token, str):
         return False, None
     parts = token.strip().split(".")
-    if len(parts) != 4 or parts[0] != "v1":
+    if len(parts) != 4 or parts[0] != "v2":
         return False, None
     try:
         iat = int(parts[1])
@@ -518,8 +538,8 @@ def verify_auth_session_token(
     if (exp - iat) > (int(max_ttl_seconds) + 60):
         return False, None
 
-    body = f"v1.{iat}.{exp}"
-    key = _derive_session_signing_key(secret_password)
+    body = f"v2.{iat}.{exp}"
+    key = _derive_session_signing_key(secret_password, boot_id=boot_id)
     expected_sig = b64url_encode(hmac.new(key, body.encode("ascii"), hashlib.sha256).digest())
     if not hmac.compare_digest(provided_sig, expected_sig):
         return False, None

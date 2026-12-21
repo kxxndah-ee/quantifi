@@ -216,7 +216,7 @@ class TestFaceIDWebAuthnPasskey(unittest.TestCase):
         self.assertIn("AUTH_SESSION_TTL_SECONDS", app_txt)
         self.assertIn("sync_auth_session_cookie", app_txt)
 
-    def test_eight_hour_auth_session_token_creation_and_expiration(self):
+    def test_nine_hour_auth_session_token_and_reboot_invalidation(self):
         from src.core.webauthn_passkey import (
             AUTH_SESSION_TTL_HOURS,
             AUTH_SESSION_TTL_SECONDS,
@@ -224,30 +224,35 @@ class TestFaceIDWebAuthnPasskey(unittest.TestCase):
             verify_auth_session_token,
         )
 
-        self.assertEqual(AUTH_SESSION_TTL_HOURS, 8)
-        self.assertEqual(AUTH_SESSION_TTL_SECONDS, 28800)
+        self.assertEqual(AUTH_SESSION_TTL_HOURS, 9)
+        self.assertEqual(AUTH_SESSION_TTL_SECONDS, 32400)
 
         t0 = 1_700_000_000
-        tok, exp = create_auth_session_token("my_secret_pw", now_ts=t0)
-        self.assertEqual(exp, t0 + 28800)
+        tok, exp = create_auth_session_token("my_secret_pw", now_ts=t0, boot_id="boot_A")
+        self.assertEqual(exp, t0 + 32400)
+        self.assertTrue(tok.startswith("v2."))
 
-        # Valid within 8 hours (e.g., 7h 59m 59s later)
-        ok_before, parsed_exp = verify_auth_session_token(tok, "my_secret_pw", now_ts=t0 + 28799)
+        # Valid within 9 hours on the SAME server boot (e.g., 8h 59m 59s later)
+        ok_before, parsed_exp = verify_auth_session_token(tok, "my_secret_pw", now_ts=t0 + 32399, boot_id="boot_A")
         self.assertTrue(ok_before)
         self.assertEqual(parsed_exp, exp)
 
-        # Expired at exactly 8 hours (auto-logout)
-        ok_at_8h, _ = verify_auth_session_token(tok, "my_secret_pw", now_ts=t0 + 28800)
-        self.assertFalse(ok_at_8h)
+        # Expired at exactly 9 hours (auto-logout)
+        ok_at_9h, _ = verify_auth_session_token(tok, "my_secret_pw", now_ts=t0 + 32400, boot_id="boot_A")
+        self.assertFalse(ok_at_9h)
+
+        # Server reboot changes boot_id -> immediately logs out even 1 second after login
+        ok_after_reboot, _ = verify_auth_session_token(tok, "my_secret_pw", now_ts=t0 + 1, boot_id="boot_B")
+        self.assertFalse(ok_after_reboot)
 
         # Wrong password invalidates old tokens immediately
-        ok_wrong_pw, _ = verify_auth_session_token(tok, "changed_pw", now_ts=t0 + 100)
+        ok_wrong_pw, _ = verify_auth_session_token(tok, "changed_pw", now_ts=t0 + 100, boot_id="boot_A")
         self.assertFalse(ok_wrong_pw)
 
         # Tampered expiry timestamp fails HMAC verification
         parts = tok.split(".")
-        tampered = f"v1.{parts[1]}.{int(parts[2]) + 3600}.{parts[3]}"
-        ok_tampered, _ = verify_auth_session_token(tampered, "my_secret_pw", now_ts=t0 + 100)
+        tampered = f"v2.{parts[1]}.{int(parts[2]) + 3600}.{parts[3]}"
+        ok_tampered, _ = verify_auth_session_token(tampered, "my_secret_pw", now_ts=t0 + 100, boot_id="boot_A")
         self.assertFalse(ok_tampered)
 
 

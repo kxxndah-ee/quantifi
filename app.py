@@ -2900,14 +2900,15 @@ with st.sidebar:
     st.markdown("### Quantifi Engine")
     st.caption("로컬 데이터 분석 & 스크리너")
 
-    # Owner authentication badge & Logout button (8-hour auto-logout)
+    # Owner authentication badge & Logout button (9-hour auto-logout; invalidated on reboot)
+    from src.core.webauthn_passkey import AUTH_SESSION_TTL_HOURS as _AUTH_TTL_HRS_SB
     _exp_ts_sb = st.session_state.get("auth_expires_at")
-    _exp_lbl = "자동 로그아웃 8시간"
+    _exp_lbl = f"자동 로그아웃 {_AUTH_TTL_HRS_SB}시간"
     if _exp_ts_sb:
         try:
             from src.database.models import KST_TZ as _KST_TZ_SB
             _exp_dt_sb = datetime.fromtimestamp(float(_exp_ts_sb), tz=_KST_TZ_SB)
-            _exp_lbl = f"자동 로그아웃 {_exp_dt_sb.strftime('%H:%M')} (8시간)"
+            _exp_lbl = f"자동 로그아웃 {_exp_dt_sb.strftime('%H:%M')} ({_AUTH_TTL_HRS_SB}시간)"
         except Exception:
             pass
     st.markdown(
