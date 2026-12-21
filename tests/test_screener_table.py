@@ -28,6 +28,10 @@ class TestScreenerCenteredTable(unittest.TestCase):
         self.assertEqual(spec_by_key["market"]["align"], "center")
         self.assertEqual(spec_by_key["code"]["align"], "center")
         self.assertLess(keys.index("close"), keys.index("expected_upside_pct"))
+        self.assertEqual(
+            [k for k in keys if k in ("change_pct", "high_pct", "low_pct", "open_pct")],
+            ["change_pct", "high_pct", "low_pct", "open_pct"],
+        )
 
         for spec in SCREENER_COLUMN_SPECS:
             self.assertNotIn("(%)", spec["label"])
