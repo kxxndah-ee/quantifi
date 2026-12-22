@@ -265,6 +265,69 @@ class TestTradeJournal(unittest.TestCase):
         self.assertEqual(del_cnt, 2)
         self.assertTrue(list_user_trades(db_path=self.db_path).empty)
 
+    def test_v2_editable_trade_table_payload_and_apply(self):
+        from src.ui.trade_journal_table import (
+            build_trade_journal_table_payload,
+            apply_v2_trade_edits,
+            _TJ_TABLE_CSS,
+            _TJ_TABLE_JS,
+        )
+
+        rec = record_user_trade(
+            stock_query="005930",
+            entry_date="2026-12-22",
+            entry_time="09:15",
+            entry_price=70000,
+            exit_date="2026-12-22",
+            exit_time="10:10",
+            exit_price=71400,
+            shares=10,
+            strategy_mode="실시간 당일 단타",
+            exit_reason="익절",
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        df = list_user_trades(db_path=self.db_path)
+        payload = build_trade_journal_table_payload(df)
+        self.assertEqual(len(payload["rows"]), 1)
+        row = payload["rows"][0]
+        self.assertEqual(row["no"], 1)
+        self.assertEqual(row["buy_dt"], "2026-12-22 09:15")
+        self.assertEqual(row["sell_dt"], "2026-12-22 10:10")
+        self.assertEqual(row["hold_disp"], "55분")
+
+        # Verify centered headers, 2-line datetime layout, right-aligned return/hold, centered exit_reason
+        self.assertIn("text-align: center !important;", _TJ_TABLE_CSS)
+        self.assertIn("flex-direction: column;", _TJ_TABLE_CSS)
+        self.assertIn('{ key: "return_disp", label: "순수익률(%)", cls: "tj-td-right"', _TJ_TABLE_JS)
+        self.assertIn('{ key: "hold_disp", label: "보유(분)", cls: "tj-td-right"', _TJ_TABLE_JS)
+        self.assertIn('{ key: "exit_reason", label: "구분", cls: "tj-td-center"', _TJ_TABLE_JS)
+
+        updated = apply_v2_trade_edits(
+            [{
+                "id": rec["id"],
+                "buy_dt": "2026-12-22 09:20",
+                "sell_dt": "2026-12-22 10:50",
+                "name": "삼성전자",
+                "code": "005930",
+                "orig_name": "삼성전자",
+                "orig_code": "005930",
+                "strategy_mode": "스나이퍼 고확신",
+                "shares": 25,
+                "entry_price": 70000,
+                "exit_price": 73500,
+                "exit_reason": "분할익절",
+                "notes": "v2 수정 확인",
+            }],
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        self.assertEqual(len(updated), 1)
+        self.assertEqual(updated[0]["hold_minutes"], 90)
+        self.assertEqual(updated[0]["shares"], 25)
+        self.assertEqual(updated[0]["exit_reason"], "분할익절")
+        self.assertEqual(updated[0]["notes"], "v2 수정 확인")
+
 
 if __name__ == "__main__":
     unittest.main()
