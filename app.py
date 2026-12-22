@@ -8377,7 +8377,7 @@ def render_user_trade_journal_section():
                         if saved_tr and saved_tr.get("return_pct") is not None:
                             _hm_txt = f" · 보유 {saved_tr['hold_minutes']}분" if saved_tr.get("hold_minutes") is not None else ""
                             st.toast(
-                                f"저장 완료: {saved_tr['name']} ({saved_tr['code']}) | 순수익률 {saved_tr['return_pct']:+.2f}%{_hm_txt}"
+                                f"저장 완료: {saved_tr['name']} ({saved_tr['code']}) | 수익률 {saved_tr['return_pct']:+.2f}%{_hm_txt}"
                             )
                         elif saved_tr:
                             st.toast(f"보유중 기록 저장 완료: {saved_tr['name']} ({saved_tr['code']})")
@@ -8474,7 +8474,7 @@ def render_user_trade_journal_section():
                 )
             with fc3:
                 st.metric(
-                    "실매매 평균 순수익률",
+                    "실매매 평균 수익률",
                     f"{fb['avg_return_pct']:+.2f}%",
                     delta=f"익절 {fb['avg_win_pct']:+.2f}% / 손절 {fb['avg_loss_pct']:+.2f}%",
                 )
@@ -8585,7 +8585,7 @@ def render_user_trade_journal_section():
                         "수량": [int(v) if pd.notna(v) else 1 for v in df_logged["shares"]],
                         "매수가": [int(round(float(v))) if pd.notna(v) else 0 for v in df_logged["entry_price"]],
                         "매도가": [int(round(float(v))) if pd.notna(v) else None for v in df_logged["exit_price"]],
-                        "순수익률(%)": [f"{v:+.2f}%" if pd.notna(v) else "-" for v in df_logged["return_pct"]],
+                        "수익률(%)": [f"{v:+.2f}%" if pd.notna(v) else "-" for v in df_logged["return_pct"]],
                         "보유(분)": [f"{int(v)}분" if pd.notna(v) else "-" for v in df_logged["hold_minutes"]],
                         "구분": df_logged["exit_reason"].astype(str),
                         "메모": df_logged["notes"].fillna("").astype(str),
@@ -8596,7 +8596,7 @@ def render_user_trade_journal_section():
                         use_container_width=True,
                         num_rows="fixed",
                         row_height=52,
-                        disabled=["No", "순수익률(%)", "보유(분)"],
+                        disabled=["No", "수익률(%)", "보유(분)"],
                         column_config={
                             "선택": st.column_config.CheckboxColumn("", default=False, width="small"),
                             "No": st.column_config.NumberColumn("No", format="%d", width="small", alignment="center"),
@@ -8607,7 +8607,7 @@ def render_user_trade_journal_section():
                             "수량": st.column_config.NumberColumn("수량", format="%d", min_value=1, step=1, alignment="right"),
                             "매수가": st.column_config.NumberColumn("매수가", format="%d", min_value=0, step=100, alignment="right"),
                             "매도가": st.column_config.NumberColumn("매도가", format="%d", min_value=0, step=100, alignment="right"),
-                            "순수익률(%)": st.column_config.TextColumn("순수익률(%)", alignment="right"),
+                            "수익률(%)": st.column_config.TextColumn("수익률(%)", alignment="right"),
                             "보유(분)": st.column_config.TextColumn("보유(분)", alignment="right"),
                             "구분": st.column_config.TextColumn("구분", alignment="center"),
                             "메모": st.column_config.TextColumn("메모"),

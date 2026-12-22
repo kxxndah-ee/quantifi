@@ -341,7 +341,7 @@ export default function(component) {
         { key: "shares", label: "수량", cls: "tj-td-right", editable: true, type: "number" },
         { key: "entry_price", label: "매수가", cls: "tj-td-right", editable: true, type: "number" },
         { key: "exit_price", label: "매도가", cls: "tj-td-right", editable: true, type: "number" },
-        { key: "return_disp", label: "순수익률(%)", cls: "tj-td-right", editable: false },
+        { key: "return_disp", label: "수익률(%)", cls: "tj-td-right", editable: false },
         { key: "hold_disp", label: "보유(분)", cls: "tj-td-right", editable: false },
         { key: "exit_reason", label: "구분", cls: "tj-td-center", editable: true, type: "select", options: reasonOpts },
         { key: "notes", label: "메모", cls: "tj-td-left", editable: true },

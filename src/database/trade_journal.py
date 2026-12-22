@@ -451,9 +451,8 @@ def record_user_trade(
         x_time = _normalize_hhmm(exit_time, "15:15")
         x_price = float(exit_price)
         hold_min = compute_hold_minutes(e_date, e_time, x_date, x_time)
-        ret_info = calculate_net_trade_return(raw_entry_price=entry_p, raw_exit_price=x_price)
-        net_ret_pct = round(float(ret_info["net_return_pct"]), 2)
-        pnl_amt = round((entry_p * qty) * (net_ret_pct / 100.0), 0)
+        net_ret_pct = round(((x_price - entry_p) / entry_p) * 100.0, 2)
+        pnl_amt = round((x_price - entry_p) * qty, 0)
 
     enriched = _enrich_trade_market_indicators(code, e_date, entry_p) if enrich_indicators else {
         "entry_rsi": None,
@@ -633,9 +632,8 @@ def update_user_trade(
         x_time = _normalize_hhmm(exit_time, "15:15")
         x_price = float(exit_price)
         hold_min = compute_hold_minutes(e_date, e_time, x_date, x_time)
-        ret_info = calculate_net_trade_return(raw_entry_price=entry_p, raw_exit_price=x_price)
-        net_ret_pct = round(float(ret_info["net_return_pct"]), 2)
-        pnl_amt = round((entry_p * qty) * (net_ret_pct / 100.0), 0)
+        net_ret_pct = round(((x_price - entry_p) / entry_p) * 100.0, 2)
+        pnl_amt = round((x_price - entry_p) * qty, 0)
 
     if enrich_indicators and (code != existing.get("code") or e_date != existing.get("entry_date") or existing.get("entry_rsi") is None):
         enriched = _enrich_trade_market_indicators(code, e_date, entry_p)

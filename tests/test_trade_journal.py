@@ -65,7 +65,7 @@ class TestTradeJournal(unittest.TestCase):
         self.assertEqual(saved["entry_time"], "09:15")
         self.assertEqual(saved["exit_time"], "10:00")
         self.assertEqual(saved["hold_minutes"], 45)
-        self.assertGreater(saved["return_pct"], 3.0)
+        self.assertAlmostEqual(saved["return_pct"], 4.0, places=2)
 
         # Open position (no exit price)
         open_tr = record_user_trade(
@@ -299,7 +299,7 @@ class TestTradeJournal(unittest.TestCase):
         # Verify centered headers, 2-line datetime layout, right-aligned return/hold, centered exit_reason
         self.assertIn("text-align: center !important;", _TJ_TABLE_CSS)
         self.assertIn("flex-direction: column;", _TJ_TABLE_CSS)
-        self.assertIn('{ key: "return_disp", label: "순수익률(%)", cls: "tj-td-right"', _TJ_TABLE_JS)
+        self.assertIn('{ key: "return_disp", label: "수익률(%)", cls: "tj-td-right"', _TJ_TABLE_JS)
         self.assertIn('{ key: "hold_disp", label: "보유(분)", cls: "tj-td-right"', _TJ_TABLE_JS)
         self.assertIn('{ key: "exit_reason", label: "구분", cls: "tj-td-center"', _TJ_TABLE_JS)
 
