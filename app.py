@@ -8164,10 +8164,9 @@ def render_user_trade_journal_section():
         TRADE_STRATEGY_OPTIONS,
         TRADE_EXIT_REASON_OPTIONS,
         record_user_trade,
-        get_user_trade,
-        update_user_trade,
         list_user_trades,
-        delete_user_trade,
+        apply_inline_trade_edits,
+        delete_user_trades_batch,
         analyze_user_trade_feedback,
     )
 
@@ -8207,62 +8206,23 @@ def render_user_trade_journal_section():
         "청산 거래 5건 이상 누적 시 매일 08:59 자동 최적화 및 재실행 파라미터에 실매매 가중치가 자동 반영됩니다."
     )
 
-    # Check if editing an existing record
-    edit_trade_id = st.session_state.get("tj_edit_trade_id")
-    edit_rec = get_user_trade(int(edit_trade_id)) if edit_trade_id else None
-    if edit_trade_id and not edit_rec:
-        st.session_state.pop("tj_edit_trade_id", None)
-        edit_trade_id = None
-
-    if edit_rec:
-        _init_stock = f"{edit_rec['name']} ({edit_rec['code']})"
-        _strat_val = edit_rec.get("strategy_mode")
-        _init_strat_idx = TRADE_STRATEGY_OPTIONS.index(_strat_val) if _strat_val in TRADE_STRATEGY_OPTIONS else 0
-        _reason_val = edit_rec.get("exit_reason")
-        _init_reason_idx = TRADE_EXIT_REASON_OPTIONS.index(_reason_val) if _reason_val in TRADE_EXIT_REASON_OPTIONS else None
-        _init_edate = str(edit_rec.get("entry_date") or "")
-        _init_etime = str(edit_rec.get("entry_time") or "")
-        _init_eprice = int(round(float(edit_rec["entry_price"]))) if edit_rec.get("entry_price") is not None else None
-        _init_shares = int(edit_rec["shares"]) if edit_rec.get("shares") is not None else None
-        _init_xdate = str(edit_rec.get("exit_date") or "")
-        _init_xtime = str(edit_rec.get("exit_time") or "")
-        _init_xprice = int(round(float(edit_rec["exit_price"]))) if edit_rec.get("exit_price") is not None else None
-        _init_notes = str(edit_rec.get("notes") or "")
-        _form_key = f"user_trade_journal_form_edit_{edit_rec['id']}"
-        _key_prefix = f"tj_edit_{edit_rec['id']}_"
-        _submit_label = f"매매 기록 #{edit_rec['id']} 수정 저장 & 최적화 반영"
-    else:
-        _init_stock = ""
-        _init_strat_idx = 0  # 기본값: 실시간 당일 단타
-        _init_reason_idx = 0  # 기본값: 익절
-        _init_edate = ""
-        _init_etime = ""
-        _init_eprice = None
-        _init_shares = None
-        _init_xdate = ""
-        _init_xtime = ""
-        _init_xprice = None
-        _init_notes = ""
-        _form_key = "user_trade_journal_form_new"
-        _key_prefix = "tj_new_"
-        _submit_label = "실매매 기록 저장 & 최적화 반영"
+    _init_stock = ""
+    _init_strat_idx = 0  # 기본값: 실시간 당일 단타
+    _init_reason_idx = 0  # 기본값: 익절
+    _init_edate = ""
+    _init_etime = ""
+    _init_eprice = None
+    _init_shares = None
+    _init_xdate = ""
+    _init_xtime = ""
+    _init_xprice = None
+    _init_notes = ""
+    _form_key = "user_trade_journal_form_new"
+    _key_prefix = "tj_new_"
+    _submit_label = "실매매 기록 저장 & 최적화 반영"
 
     with st.container(border=True):
-        if edit_rec:
-            eb_c1, eb_c2 = st.columns([3.8, 1.2], vertical_alignment="center", gap="small")
-            with eb_c1:
-                st.markdown(
-                    f"<div style='background:#EFF6FF; border:1px solid #BFDBFE; border-radius:6px; padding:7px 11px; font-size:0.80rem; color:#1E40AF; font-weight:600;'>"
-                    f"[수정 모드] #{edit_rec['id']} · {edit_rec['name']} ({edit_rec['code']}) · {edit_rec['entry_date']} {edit_rec.get('entry_time', '')} 기록을 수정 중입니다."
-                    f"</div>",
-                    unsafe_allow_html=True,
-                )
-            with eb_c2:
-                if st.button("수정 취소", key="tj_cancel_edit_btn", use_container_width=True):
-                    st.session_state.pop("tj_edit_trade_id", None)
-                    st.rerun()
-
-        with st.form(_form_key, clear_on_submit=(not bool(edit_rec)), border=False):
+        with st.form(_form_key, clear_on_submit=True, border=False):
             if not is_mobile_client:
                 r1_c1, r1_c2, r1_c3 = st.columns([1.6, 1.4, 1.1], gap="small")
             else:
@@ -8406,22 +8366,16 @@ def render_user_trade_journal_section():
                             "notes": tj_notes or "",
                             "enrich_indicators": True,
                         }
-                        if edit_rec:
-                            saved_tr = update_user_trade(trade_id=int(edit_rec["id"]), **_payload)
-                            st.session_state.pop("tj_edit_trade_id", None)
-                            _action_word = "수정"
-                        else:
-                            saved_tr = record_user_trade(**_payload)
-                            _action_word = "저장"
-
+                        saved_tr = record_user_trade(**_payload)
+                        st.session_state["tj_editor_ver"] = int(st.session_state.get("tj_editor_ver", 0)) + 1
                         _sync_user_trade_opt_state()
                         if saved_tr and saved_tr.get("return_pct") is not None:
                             _hm_txt = f" · 보유 {saved_tr['hold_minutes']}분" if saved_tr.get("hold_minutes") is not None else ""
                             st.toast(
-                                f"{_action_word} 완료: {saved_tr['name']} ({saved_tr['code']}) | 순수익률 {saved_tr['return_pct']:+.2f}%{_hm_txt}"
+                                f"저장 완료: {saved_tr['name']} ({saved_tr['code']}) | 순수익률 {saved_tr['return_pct']:+.2f}%{_hm_txt}"
                             )
                         elif saved_tr:
-                            st.toast(f"보유중 기록 {_action_word} 완료: {saved_tr['name']} ({saved_tr['code']})")
+                            st.toast(f"보유중 기록 저장 완료: {saved_tr['name']} ({saved_tr['code']})")
                         st.rerun()
                     except Exception as _save_err:
                         st.error(f"실매매 기록 처리 오류: {_save_err}")
@@ -8542,60 +8496,97 @@ def render_user_trade_journal_section():
         with st.expander(f"[저장된 내 실매매 기록 조회 / 수정 / 삭제 ({fb['total_logged']}건)]", expanded=True):
             df_logged = list_user_trades(limit=200)
             if not df_logged.empty:
-                disp_tr = pd.DataFrame({
-                    "ID": df_logged["id"],
-                    "매수일시": df_logged["entry_date"].astype(str) + " " + df_logged["entry_time"].astype(str),
-                    "종목명": df_logged["name"],
-                    "코드": df_logged["code"],
-                    "전략": df_logged["strategy_mode"],
-                    "매수가": df_logged["entry_price"].map(lambda v: f"{v:,.0f}"),
-                    "수량": df_logged["shares"].map(lambda v: f"{int(v):,}" if pd.notna(v) else "1"),
-                    "매도일시": [
-                        f"{xd} {xt}".strip() if pd.notna(xd) and str(xd).strip() else "보유중"
-                        for xd, xt in zip(df_logged["exit_date"], df_logged["exit_time"])
+                _row_ids = [int(x) for x in df_logged["id"].tolist()]
+                _ed_ver = int(st.session_state.get("tj_editor_ver", 0))
+                editor_base_df = pd.DataFrame({
+                    "선택": [False] * len(df_logged),
+                    "No": list(range(1, len(df_logged) + 1)),
+                    "일시": [
+                        f"매수 {ed} {et}".strip() + "\n" + (f"매도 {xd} {xt}".strip() if pd.notna(xd) and str(xd).strip() else "매도 보유중")
+                        for ed, et, xd, xt in zip(
+                            df_logged["entry_date"].astype(str),
+                            df_logged["entry_time"].astype(str),
+                            df_logged["exit_date"],
+                            df_logged["exit_time"].astype(str),
+                        )
                     ],
-                    "매도가": [f"{v:,.0f}" if pd.notna(v) else "-" for v in df_logged["exit_price"]],
+                    "종목명": df_logged["name"].astype(str),
+                    "코드": df_logged["code"].astype(str),
+                    "전략": df_logged["strategy_mode"].astype(str),
+                    "수량": [int(v) if pd.notna(v) else 1 for v in df_logged["shares"]],
+                    "매수가": [int(round(float(v))) if pd.notna(v) else 0 for v in df_logged["entry_price"]],
+                    "매도가": [int(round(float(v))) if pd.notna(v) else None for v in df_logged["exit_price"]],
                     "순수익률(%)": [f"{v:+.2f}%" if pd.notna(v) else "-" for v in df_logged["return_pct"]],
                     "보유(분)": [f"{int(v)}분" if pd.notna(v) else "-" for v in df_logged["hold_minutes"]],
-                    "구분": df_logged["exit_reason"],
-                    "메모": df_logged["notes"],
+                    "구분": df_logged["exit_reason"].astype(str),
+                    "메모": df_logged["notes"].fillna("").astype(str),
                 })
-                st.dataframe(disp_tr, hide_index=True, use_container_width=True)
 
-                act_opts = [
-                    f"#{int(r['id'])} | {r['entry_date']} {r['entry_time']} | {r['name']} ({r['code']})"
-                    for _, r in df_logged.iterrows()
-                ]
+                edited_tr_df = st.data_editor(
+                    editor_base_df,
+                    hide_index=True,
+                    use_container_width=True,
+                    num_rows="fixed",
+                    row_height=52,
+                    disabled=["No", "순수익률(%)", "보유(분)"],
+                    column_config={
+                        "선택": st.column_config.CheckboxColumn("", default=False, width="small"),
+                        "No": st.column_config.NumberColumn("No", format="%d", width="small"),
+                        "일시": st.column_config.TextColumn("일시", width="medium"),
+                        "종목명": st.column_config.TextColumn("종목명"),
+                        "코드": st.column_config.TextColumn("코드"),
+                        "전략": st.column_config.SelectboxColumn("전략", options=TRADE_STRATEGY_OPTIONS),
+                        "수량": st.column_config.NumberColumn("수량", format="%d", min_value=1, step=1),
+                        "매수가": st.column_config.NumberColumn("매수가", format="%d", min_value=0, step=100),
+                        "매도가": st.column_config.NumberColumn("매도가", format="%d", min_value=0, step=100),
+                        "순수익률(%)": st.column_config.TextColumn("순수익률(%)"),
+                        "보유(분)": st.column_config.TextColumn("보유(분)"),
+                        "구분": st.column_config.SelectboxColumn("구분", options=TRADE_EXIT_REASON_OPTIONS),
+                        "메모": st.column_config.TextColumn("메모"),
+                    },
+                    key=f"tj_trades_editor_{_ed_ver}",
+                )
+
                 if not is_mobile_client:
-                    act_c1, act_c2, act_c3 = st.columns([2.4, 0.9, 0.9], gap="small", vertical_alignment="center")
+                    act_sp, act_c2, act_c3 = st.columns([3.0, 0.9, 0.9], gap="small", vertical_alignment="center")
                 else:
-                    act_c1 = st.container()
+                    act_sp = None
                     act_c2, act_c3 = st.columns(2, gap="small")
-                with act_c1:
-                    act_choice = st.selectbox(
-                        "수정 또는 삭제할 기록 선택",
-                        act_opts,
-                        label_visibility="collapsed",
-                        key="tj_action_select",
-                    )
+                if act_sp is not None:
+                    with act_sp:
+                        st.caption("표 칸을 더블클릭해 내용을 바꾼 뒤 [수정]을 누르거나, 앞쪽 체크박스를 선택해 [삭제]할 수 있습니다.")
                 with act_c2:
-                    if st.button("선택 기록 수정", key="tj_edit_btn", use_container_width=True):
+                    if st.button("수정", key="tj_edit_btn", use_container_width=True):
                         try:
-                            _edit_id = int(act_choice.split("|")[0].replace("#", "").strip())
-                            st.session_state["tj_edit_trade_id"] = _edit_id
-                            st.rerun()
-                        except Exception as _edit_err:
-                            st.error(f"수정 불러오기 실패: {_edit_err}")
-                with act_c3:
-                    if st.button("선택 기록 삭제", key="tj_delete_btn", use_container_width=True):
-                        try:
-                            _del_id = int(act_choice.split("|")[0].replace("#", "").strip())
-                            if delete_user_trade(_del_id):
-                                if st.session_state.get("tj_edit_trade_id") == _del_id:
-                                    st.session_state.pop("tj_edit_trade_id", None)
+                            _updated_list = apply_inline_trade_edits(
+                                orig_df=editor_base_df,
+                                edited_df=edited_tr_df,
+                                row_ids=_row_ids,
+                                enrich_indicators=True,
+                            )
+                            if _updated_list:
+                                st.session_state["tj_editor_ver"] = _ed_ver + 1
                                 _sync_user_trade_opt_state()
-                                st.toast(f"실매매 기록 #{_del_id}이 삭제되었습니다.")
+                                st.toast(f"{len(_updated_list)}건의 매매 기록이 수정되었습니다.")
                                 st.rerun()
+                            else:
+                                st.info("수정할 칸을 더블클릭해 값을 변경한 뒤 [수정] 버튼을 눌러주세요.")
+                        except Exception as _edit_err:
+                            st.error(f"수정 실패: {_edit_err}")
+                with act_c3:
+                    if st.button("삭제", key="tj_delete_btn", use_container_width=True):
+                        try:
+                            _checked_mask = edited_tr_df["선택"].fillna(False).astype(bool).tolist()
+                            _del_ids = [_row_ids[idx] for idx, is_chk in enumerate(_checked_mask) if is_chk]
+                            if not _del_ids:
+                                st.warning("삭제할 행의 No 앞 체크박스를 먼저 선택해 주세요.")
+                            else:
+                                _del_cnt = delete_user_trades_batch(_del_ids)
+                                if _del_cnt > 0:
+                                    st.session_state["tj_editor_ver"] = _ed_ver + 1
+                                    _sync_user_trade_opt_state()
+                                    st.toast(f"{_del_cnt}건의 실매매 기록이 삭제되었습니다.")
+                                    st.rerun()
                         except Exception as _del_err:
                             st.error(f"삭제 실패: {_del_err}")
 

@@ -21,5 +21,28 @@
     "entry_score": 37.8,
     "notes": "",
     "created_at": "2026-12-22 11:01:51"
+  },
+  {
+    "entry_date": "2026-12-21",
+    "entry_time": "09:15",
+    "code": "046970",
+    "name": "우리로",
+    "entry_price": 8336.0,
+    "shares": 530,
+    "exit_date": "2026-12-22",
+    "exit_time": "09:30",
+    "exit_price": 7630.0,
+    "pnl_amount": -390558.0,
+    "return_pct": -8.84,
+    "exit_reason": "손절",
+    "strategy_mode": "실시간 당일 단타",
+    "hold_minutes": 1455,
+    "entry_rsi": 51.8,
+    "entry_vol_ratio": 0.74,
+    "entry_open_gap_pct": 7.15,
+    "entry_val_krw": 33483517320.0,
+    "entry_score": 5.0,
+    "notes": "",
+    "created_at": "2026-12-22 12:59:17"
   }
 ]

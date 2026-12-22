@@ -198,6 +198,73 @@ class TestTradeJournal(unittest.TestCase):
                     except OSError:
                         pass
 
+    def test_inline_table_edit_and_batch_delete(self):
+        import pandas as pd
+        from src.database.trade_journal import apply_inline_trade_edits, delete_user_trades_batch
+
+        r1 = record_user_trade(
+            stock_query="005930",
+            entry_date="2026-12-22",
+            entry_time="09:15",
+            entry_price=70000,
+            exit_date="2026-12-22",
+            exit_time="10:10",
+            exit_price=71400,
+            shares=10,
+            strategy_mode="실시간 당일 단타",
+            exit_reason="익절",
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        r2 = record_user_trade(
+            stock_query="000660",
+            entry_date="2026-12-21",
+            entry_time="09:15",
+            entry_price=180000,
+            exit_date="2026-12-22",
+            exit_time="09:30",
+            exit_price=175000,
+            shares=5,
+            strategy_mode="실시간 당일 단타",
+            exit_reason="손절",
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+
+        orig_df = pd.DataFrame([
+            {
+                "선택": False, "No": 1,
+                "일시": "매수 2026-12-22 09:15\n매도 2026-12-22 10:10",
+                "종목명": "삼성전자", "코드": "005930", "전략": "실시간 당일 단타",
+                "매수가": 70000, "수량": 10, "매도가": 71400, "구분": "익절", "메모": "",
+            },
+            {
+                "선택": False, "No": 2,
+                "일시": "매수 2026-12-21 09:15\n매도 2026-12-22 09:30",
+                "종목명": "SK하이닉스", "코드": "000660", "전략": "실시간 당일 단타",
+                "매수가": 180000, "수량": 5, "매도가": 175000, "구분": "손절", "메모": "",
+            },
+        ])
+        edited_df = orig_df.copy()
+        edited_df.loc[0, "일시"] = "매수 2026-12-22 09:20\n매도 2026-12-22 10:50"
+        edited_df.loc[0, "매도가"] = 73500
+        edited_df.loc[0, "메모"] = "인라인 수정 테스트"
+
+        updated = apply_inline_trade_edits(
+            orig_df, edited_df, [r1["id"], r2["id"]], enrich_indicators=False, db_path=self.db_path
+        )
+        self.assertEqual(len(updated), 1)
+        self.assertEqual(updated[0]["entry_time"], "09:20")
+        self.assertEqual(updated[0]["exit_time"], "10:50")
+        self.assertEqual(updated[0]["hold_minutes"], 90)
+        self.assertEqual(updated[0]["notes"], "인라인 수정 테스트")
+        self.assertGreater(updated[0]["return_pct"], 4.0)
+
+        # Batch delete checked rows
+        del_cnt = delete_user_trades_batch([r1["id"], r2["id"]], db_path=self.db_path)
+        self.assertEqual(del_cnt, 2)
+        self.assertTrue(list_user_trades(db_path=self.db_path).empty)
+
 
 if __name__ == "__main__":
     unittest.main()

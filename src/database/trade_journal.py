@@ -714,6 +714,193 @@ def delete_user_trade(trade_id: int, db_path: str = DB_PATH) -> bool:
     return deleted
 
 
+def delete_user_trades_batch(trade_ids: List[int], db_path: str = DB_PATH) -> int:
+    """Deletes multiple trade records in a single transaction."""
+    clean_ids = [int(x) for x in (trade_ids or []) if x is not None]
+    if not clean_ids:
+        return 0
+    init_db(db_path)
+    placeholders = ",".join(["?"] * len(clean_ids))
+    with get_db_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(f"DELETE FROM trade_executions WHERE id IN ({placeholders})", clean_ids)
+        conn.commit()
+        deleted_cnt = int(cursor.rowcount)
+    if deleted_cnt > 0:
+        _sync_trades_to_json(db_path)
+    return deleted_cnt
+
+
+def _parse_datetime_cell(raw_val: Any, default_date: str, default_time: str) -> Tuple[Optional[str], Optional[str]]:
+    """Parses an inline table cell like '2026-12-22 09:15' into (YYYY-MM-DD, HH:MM)."""
+    if raw_val is None or (isinstance(raw_val, float) and np.isnan(raw_val)):
+        return None, None
+    txt = str(raw_val).strip()
+    if not txt or txt in ("-", "보유중", "None", "nan"):
+        return None, None
+    parts = txt.split()
+    d_part = _normalize_ymd(parts[0], default=default_date)
+    t_part = _normalize_hhmm(parts[1], default=default_time) if len(parts) >= 2 else default_time
+    return d_part, t_part
+
+
+def _parse_number_cell(raw_val: Any) -> Optional[float]:
+    """Parses numeric table cell values (int, float, comma-formatted string, empty/dash)."""
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, (int, float, np.number)):
+        if np.isnan(float(raw_val)):
+            return None
+        return float(raw_val)
+    txt = str(raw_val).strip().replace(",", "")
+    if not txt or txt in ("-", "None", "nan"):
+        return None
+    try:
+        return float(txt)
+    except ValueError:
+        return None
+
+
+def _cell_norm_str(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (float, np.floating)) and np.isnan(val):
+        return ""
+    if isinstance(val, (int, float, np.number)):
+        fval = float(val)
+        return str(int(round(fval))) if abs(fval - round(fval)) < 1e-6 else f"{fval:.4f}"
+    return str(val).strip()
+
+
+def _parse_combined_datetime_cell(raw_val: Any, default_date: str) -> Tuple[str, str, Optional[str], Optional[str]]:
+    """
+    Parses a 2-line combined `일시` cell such as:
+        매수 2026-12-22 09:15
+        매도 2026-12-22 10:10
+    into (entry_date, entry_time, exit_date, exit_time).
+    """
+    txt = str(raw_val or "").strip()
+    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    buy_line = ""
+    sell_line = ""
+    for ln in lines:
+        if ln.startswith("매수"):
+            buy_line = re.sub(r"^매수[:\s]*", "", ln).strip()
+        elif ln.startswith("매도"):
+            sell_line = re.sub(r"^매도[:\s]*", "", ln).strip()
+        elif not buy_line:
+            buy_line = ln
+        elif not sell_line:
+            sell_line = ln
+
+    e_date, e_time = _parse_datetime_cell(buy_line, default_date=default_date, default_time="09:15")
+    e_date = e_date or default_date
+    e_time = e_time or "09:15"
+    x_date, x_time = _parse_datetime_cell(sell_line, default_date=e_date, default_time="15:15")
+    return e_date, e_time, x_date, x_time
+
+
+def apply_inline_trade_edits(
+    orig_df: pd.DataFrame,
+    edited_df: pd.DataFrame,
+    row_ids: List[int],
+    enrich_indicators: bool = True,
+    db_path: str = DB_PATH,
+) -> List[Dict[str, Any]]:
+    """
+    Compares `edited_df` from st.data_editor against `orig_df`, updates every modified
+    row in `trade_executions` (recalculating return_pct, pnl_amount, hold_minutes),
+    and returns the list of updated trade dicts.
+    Supports both combined 2-line `일시` and separate `매수일시`/`매도일시` columns.
+    """
+    if orig_df is None or edited_df is None or orig_df.empty or edited_df.empty:
+        return []
+
+    check_cols = ["일시", "매수일시", "종목명", "코드", "전략", "매수가", "수량", "매도일시", "매도가", "구분", "메모"]
+    updated_records: List[Dict[str, Any]] = []
+    n_rows = min(len(orig_df), len(edited_df), len(row_ids))
+    today_default = get_now_kst().strftime("%Y-%m-%d")
+
+    for i in range(n_rows):
+        orig_row = orig_df.iloc[i]
+        new_row = edited_df.iloc[i]
+
+        changed = False
+        for col in check_cols:
+            if col in orig_df.columns and col in edited_df.columns:
+                if _cell_norm_str(orig_row[col]) != _cell_norm_str(new_row[col]):
+                    changed = True
+                    break
+        if not changed:
+            continue
+
+        tid = int(row_ids[i])
+        orig_name = _cell_norm_str(orig_row.get("종목명"))
+        new_name = _cell_norm_str(new_row.get("종목명"))
+        orig_code = _cell_norm_str(orig_row.get("코드"))
+        new_code = _cell_norm_str(new_row.get("코드"))
+
+        if new_name and new_name != orig_name:
+            stock_q = new_name
+        elif new_code and new_code != orig_code:
+            stock_q = new_code
+        else:
+            stock_q = f"{new_name} ({new_code})" if (new_name and new_code) else (new_name or new_code)
+
+        if "일시" in edited_df.columns:
+            e_date, e_time, x_date, x_time = _parse_combined_datetime_cell(
+                new_row.get("일시"), default_date=today_default
+            )
+        else:
+            e_date, e_time = _parse_datetime_cell(
+                new_row.get("매수일시"), default_date=today_default, default_time="09:15"
+            )
+            e_date = e_date or today_default
+            e_time = e_time or "09:15"
+            x_date, x_time = _parse_datetime_cell(
+                new_row.get("매도일시"), default_date=e_date, default_time="15:15"
+            )
+
+        e_price = _parse_number_cell(new_row.get("매수가"))
+        if e_price is None or e_price <= 0:
+            raise ValueError(f"No.{i + 1} 행의 매수가는 0보다 커야 합니다.")
+
+        shares_num = _parse_number_cell(new_row.get("수량"))
+        shares_int = max(1, int(round(shares_num))) if shares_num is not None else 1
+
+        new_reason = _cell_norm_str(new_row.get("구분")) or None
+        x_price = _parse_number_cell(new_row.get("매도가"))
+        if new_reason == "보유중(미청산)" or x_price is None or x_price <= 0:
+            x_date, x_time, x_price = None, None, None
+        else:
+            x_date = x_date or e_date
+            x_time = x_time or "15:15"
+
+        new_strat = _cell_norm_str(new_row.get("전략")) or "실시간 당일 단타"
+        new_notes = _cell_norm_str(new_row.get("메모"))
+
+        res = update_user_trade(
+            trade_id=tid,
+            stock_query=stock_q,
+            entry_date=e_date,
+            entry_time=e_time,
+            entry_price=e_price,
+            exit_date=x_date,
+            exit_time=x_time,
+            exit_price=x_price,
+            shares=shares_int,
+            strategy_mode=new_strat,
+            exit_reason=new_reason,
+            notes=new_notes,
+            enrich_indicators=enrich_indicators,
+            db_path=db_path,
+        )
+        if res:
+            updated_records.append(res)
+
+    return updated_records
+
+
 def analyze_user_trade_feedback(db_path: str = DB_PATH) -> Dict[str, Any]:
     """
     Analyzes settled user trade logs to quantify:
