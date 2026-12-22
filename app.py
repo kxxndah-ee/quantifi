@@ -8171,6 +8171,7 @@ def render_user_trade_journal_section():
     )
 
     now_kst = get_now_kst()
+    today_date = now_kst.date()
     today_str = now_kst.strftime("%Y-%m-%d")
 
     def _sync_user_trade_opt_state():
@@ -8260,10 +8261,10 @@ def render_user_trade_journal_section():
                 r2_c1, r2_c2 = st.columns(2)
                 r2_c3, r2_c4 = st.columns(2)
             with r2_c1:
-                tj_entry_date = st.text_input(
+                tj_entry_date = st.date_input(
                     "매수일자",
-                    value=_init_edate,
-                    placeholder="매수일자",
+                    value=today_date,
+                    format="YYYY-MM-DD",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}entry_date",
                 )
@@ -8302,10 +8303,10 @@ def render_user_trade_journal_section():
                 r3_c1, r3_c2 = st.columns(2)
                 r3_c3, r3_c4 = st.columns(2)
             with r3_c1:
-                tj_exit_date = st.text_input(
+                tj_exit_date = st.date_input(
                     "매도일자",
-                    value=_init_xdate,
-                    placeholder="매도일자",
+                    value=today_date,
+                    format="YYYY-MM-DD",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}exit_date",
                 )
@@ -8354,10 +8355,10 @@ def render_user_trade_journal_section():
                         _has_exit = (tj_exit_price is not None and float(tj_exit_price) > 0 and tj_exit_reason != "보유중(미청산)")
                         _payload = {
                             "stock_query": _target_stock,
-                            "entry_date": (tj_entry_date or "").strip() or today_str,
+                            "entry_date": tj_entry_date or today_date,
                             "entry_time": (tj_entry_time or "").strip() or "09:15",
                             "entry_price": float(tj_entry_price),
-                            "exit_date": ((tj_exit_date or "").strip() or (tj_entry_date or "").strip() or today_str) if _has_exit else None,
+                            "exit_date": (tj_exit_date or tj_entry_date or today_date) if _has_exit else None,
                             "exit_time": ((tj_exit_time or "").strip() or now_kst.strftime("%H:%M")) if _has_exit else None,
                             "exit_price": float(tj_exit_price) if _has_exit else None,
                             "shares": int(tj_shares or 1),
