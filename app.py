@@ -319,6 +319,37 @@ st.markdown("""
         margin: 0px !important;
         padding: 0px !important;
     }
+    /* Zero-footprint container for trade journal auto-format helper iframe */
+    .st-key-tj_auto_fmt_hidden,
+    .st-key-tj_auto_fmt_hidden [data-testid="stElementContainer"],
+    .st-key-tj_auto_fmt_hidden [data-testid="stCustomComponentV1"],
+    .st-key-tj_auto_fmt_hidden iframe {
+        position: absolute !important;
+        width: 0px !important;
+        height: 0px !important;
+        min-height: 0px !important;
+        max-height: 0px !important;
+        margin: 0px !important;
+        padding: 0px !important;
+        border: 0px !important;
+        overflow: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+    }
+    /* Match height of trade journal action selectbox and edit/delete buttons */
+    .st-key-tj_action_select [data-baseweb="select"] > div {
+        min-height: 38px !important;
+        height: 38px !important;
+        box-sizing: border-box !important;
+    }
+    .st-key-tj_edit_btn button,
+    .st-key-tj_delete_btn button {
+        min-height: 38px !important;
+        height: 38px !important;
+        padding-top: 0px !important;
+        padding-bottom: 0px !important;
+        box-sizing: border-box !important;
+    }
     .st-key-top_nav_bar iframe {
         margin-bottom: 0px !important;
         display: block !important;
@@ -8222,7 +8253,7 @@ def render_user_trade_journal_section():
                     st.session_state.pop("tj_edit_trade_id", None)
                     st.rerun()
 
-        with st.form(_form_key, clear_on_submit=(not bool(edit_rec))):
+        with st.form(_form_key, clear_on_submit=(not bool(edit_rec)), border=False):
             if not is_mobile_client:
                 r1_c1, r1_c2, r1_c3 = st.columns([1.6, 1.4, 1.1], gap="small")
             else:
@@ -8386,7 +8417,8 @@ def render_user_trade_journal_section():
                     except Exception as _save_err:
                         st.error(f"실매매 기록 처리 오류: {_save_err}")
 
-        # Auto-format date (YYYY-MM-DD) and time (HH:MM) live while typing
+    # Auto-format date (YYYY-MM-DD) and time (HH:MM) live while typing (zero-height hidden helper)
+    with st.container(key="tj_auto_fmt_hidden"):
         components.html(
             """
             <script>
@@ -8526,7 +8558,7 @@ def render_user_trade_journal_section():
                     for _, r in df_logged.iterrows()
                 ]
                 if not is_mobile_client:
-                    act_c1, act_c2, act_c3 = st.columns([2.4, 0.9, 0.9], gap="small")
+                    act_c1, act_c2, act_c3 = st.columns([2.4, 0.9, 0.9], gap="small", vertical_alignment="center")
                 else:
                     act_c1 = st.container()
                     act_c2, act_c3 = st.columns(2, gap="small")
