@@ -8255,7 +8255,7 @@ def render_user_trade_journal_section():
                 )
 
             if not is_mobile_client:
-                r2_c1, r2_c2, r2_c3, r2_c4 = st.columns([1.15, 0.9, 1.15, 0.8], gap="small")
+                r2_c1, r2_c2, r2_c3, r2_c4 = st.columns([1, 1, 1, 1], gap="small")
             else:
                 r2_c1, r2_c2 = st.columns(2)
                 r2_c3, r2_c4 = st.columns(2)
@@ -8297,7 +8297,7 @@ def render_user_trade_journal_section():
                 )
 
             if not is_mobile_client:
-                r3_c1, r3_c2, r3_c3, r3_c4 = st.columns([1.15, 0.9, 1.15, 1.4], gap="small")
+                r3_c1, r3_c2, r3_c3, r3_c4 = st.columns([1, 1, 1, 1], gap="small")
             else:
                 r3_c1, r3_c2 = st.columns(2)
                 r3_c3, r3_c4 = st.columns(2)
