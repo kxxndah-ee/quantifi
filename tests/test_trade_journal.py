@@ -1,0 +1,137 @@
+"""
+Unit tests for In-App Real Trade Execution Journal & Optimizer Feedback Integration.
+"""
+
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from src.database.models import init_db, get_db_connection
+from src.database.trade_journal import (
+    record_user_trade,
+    list_user_trades,
+    delete_user_trade,
+    analyze_user_trade_feedback,
+    classify_time_slot,
+    compute_hold_minutes,
+)
+from src.core.daily_verifier import evaluate_multi_horizon_tuning_impact
+
+
+class TestTradeJournal(unittest.TestCase):
+
+    def setUp(self):
+        self._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self._tmp.close()
+        self.db_path = self._tmp.name
+        init_db(self.db_path)
+
+    def tearDown(self):
+        if os.path.exists(self.db_path):
+            try:
+                os.remove(self.db_path)
+            except OSError:
+                pass
+
+    def test_time_slot_and_hold_minutes(self):
+        self.assertEqual(classify_time_slot("09:10"), "09:00~09:30 장초반")
+        self.assertEqual(classify_time_slot("09:45"), "09:30~10:30 골든타임")
+        self.assertEqual(classify_time_slot("11:30"), "10:30~13:00 중반/점심")
+        self.assertEqual(classify_time_slot("13:20"), "13:00~14:30 오후장")
+        self.assertEqual(classify_time_slot("15:20"), "14:30~15:30 마감/종배")
+        self.assertEqual(compute_hold_minutes("2026-12-22", "09:15", "2026-12-22", "10:05"), 50)
+
+    def test_record_list_delete_trade(self):
+        saved = record_user_trade(
+            stock_query="삼성전자",
+            entry_date="2026-12-22",
+            entry_time="9:15",
+            entry_price=70000,
+            exit_date="2026-12-22",
+            exit_time="10:00",
+            exit_price=72800,
+            shares=10,
+            strategy_mode="실시간 당일 단타",
+            exit_reason="익절",
+            notes="2차 돌파",
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        self.assertEqual(saved["code"], "005930")
+        self.assertEqual(saved["name"], "삼성전자")
+        self.assertEqual(saved["entry_time"], "09:15")
+        self.assertEqual(saved["exit_time"], "10:00")
+        self.assertEqual(saved["hold_minutes"], 45)
+        self.assertGreater(saved["return_pct"], 3.0)
+
+        # Open position (no exit price)
+        open_tr = record_user_trade(
+            stock_query="000660",
+            entry_date="2026-12-22",
+            entry_time="14:10",
+            entry_price=180000,
+            exit_price=0,
+            exit_reason="보유중(미청산)",
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        self.assertIsNone(open_tr["return_pct"])
+        self.assertIsNone(open_tr["hold_minutes"])
+
+        df = list_user_trades(db_path=self.db_path)
+        self.assertEqual(len(df), 2)
+
+        self.assertTrue(delete_user_trade(saved["id"], db_path=self.db_path))
+        df_after = list_user_trades(db_path=self.db_path)
+        self.assertEqual(len(df_after), 1)
+
+    def test_feedback_activation_and_time_slot_diagnosis(self):
+        # 3 losing trades in 09:00~09:30, 3 winning trades in 09:30~10:30 -> 6 settled trades
+        samples = [
+            ("005930", "09:05", 70000, "09:20", 67900, "손절"),
+            ("000660", "09:10", 180000, "09:25", 174600, "손절"),
+            ("035420", "09:15", 200000, "09:40", 193500, "손절"),
+            ("005380", "09:45", 240000, "10:30", 249600, "익절"),
+            ("068270", "09:50", 190000, "10:55", 196800, "익절"),
+            ("005930", "10:05", 71000, "11:10", 72600, "분할익절"),
+        ]
+        for code, et, ep, xt, xp, reason in samples:
+            record_user_trade(
+                stock_query=code,
+                entry_date="2026-12-22",
+                entry_time=et,
+                entry_price=ep,
+                exit_date="2026-12-22",
+                exit_time=xt,
+                exit_price=xp,
+                strategy_mode="실시간 당일 단타",
+                exit_reason=reason,
+                enrich_indicators=False,
+                db_path=self.db_path,
+            )
+
+        fb = analyze_user_trade_feedback(db_path=self.db_path)
+        self.assertTrue(fb["optimizer_active"])
+        self.assertGreater(fb["optimizer_weight"], 0.0)
+        self.assertEqual(fb["total_trades"], 6)
+        self.assertEqual(fb["hits"], 3)
+        self.assertEqual(fb["win_rate"], 50.0)
+        self.assertEqual(fb["feedback_adjustments"].get("preferred_time_slot"), "09:30~10:30 골든타임")
+        self.assertEqual(fb["feedback_adjustments"].get("avoid_time_slot"), "09:00~09:30 장초반")
+        self.assertLess(fb["feedback_adjustments"].get("max_gap_delta", 0.0), 0.0)
+        self.assertFalse(fb["time_slot_summary"].empty)
+        self.assertFalse(fb["strategy_summary"].empty)
+        self.assertFalse(fb["hold_summary"].empty)
+
+        # Verify optimizer incorporates active user feedback proposals cleanly
+        with patch("src.database.trade_journal.analyze_user_trade_feedback", return_value=fb):
+            meta = evaluate_multi_horizon_tuning_impact()
+        self.assertIn("user_trade_feedback", meta)
+        self.assertEqual(meta["best_proposals"].get("sc_opt_preferred_time_slot"), "09:30~10:30 골든타임")
+        self.assertEqual(meta["best_proposals"].get("sc_opt_avoid_time_slot"), "09:00~09:30 장초반")
+        self.assertIn("사용자 실매매 6건", meta["best_rationale"])
+
+
+if __name__ == "__main__":
+    unittest.main()

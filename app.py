@@ -8051,6 +8051,11 @@ def render_unified_verification_and_tuning_section():
     )
     st.table(meta_opt["comparative_table"])
 
+    st.markdown("---")
+
+    # 4-B. User Real Trade Execution Journal (Quick Input + Empirical Feedback into Optimizer)
+    render_user_trade_journal_section()
+
     # 5. Expandable Detailed Performance Logs & 5-Year Backtest
     with st.expander("[최근 실거래 성적표 & 상세 검증 내역 보기]", expanded=False):
         valid_pairs = get_valid_prediction_dates(limit=30)
@@ -8091,6 +8096,286 @@ def render_unified_verification_and_tuning_section():
 
     with st.expander("[과거 5년 워크포워드 & KODEX 200 벤치마크 검증 보기]", expanded=False):
         render_walk_forward_section()
+
+
+def render_user_trade_journal_section():
+    """
+    In-app quick trade execution logger (stock, buy/sell date & time, price, strategy)
+    with automatic time-of-day / holding-duration / strategy feedback integrated into
+    the multi-horizon AI optimizer.
+    """
+    from src.database.trade_journal import (
+        TRADE_STRATEGY_OPTIONS,
+        TRADE_EXIT_REASON_OPTIONS,
+        record_user_trade,
+        list_user_trades,
+        delete_user_trade,
+        analyze_user_trade_feedback,
+    )
+
+    now_kst = get_now_kst()
+    today_date = now_kst.date()
+    now_hhmm = now_kst.strftime("%H:%M")
+
+    st.markdown("#### [내 실매매 간편 기록 & AI 최적화 피드백]")
+    st.caption(
+        "매수·매도 시각과 단가를 간단히 기록하면 시간대별·전략별·보유시간별 승률을 자동 진단하고, "
+        "청산 거래 5건 이상 누적 시 매일 08:59 자동 최적화 및 재실행 파라미터에 실매매 가중치가 자동 반영됩니다."
+    )
+
+    # Optional quick-pick from latest screener results so the user doesn't have to type stock names
+    quick_options = ["직접 입력"]
+    df_sc_latest = st.session_state.get("screened_results_df")
+    if isinstance(df_sc_latest, pd.DataFrame) and not df_sc_latest.empty and {"code", "name"}.issubset(df_sc_latest.columns):
+        for _, _r in df_sc_latest.head(30).iterrows():
+            _lbl = f"{_r['name']} ({_r['code']})"
+            if _lbl not in quick_options:
+                quick_options.append(_lbl)
+
+    with st.container(border=True):
+        qp_col1, qp_col2 = st.columns([2.2, 2.8], gap="small") if not is_mobile_client else st.columns([1.0, 1.0])
+        with qp_col1:
+            picked_stock = st.selectbox(
+                "최근 스크리닝 종목 빠른 선택 (선택)",
+                quick_options,
+                index=0,
+                key="tj_quick_pick_stock",
+            )
+        with qp_col2:
+            st.markdown(
+                "<div style='font-size:0.75rem; color:#64748B; padding-top:26px;'>"
+                "스크리닝 종목을 고르거나 아래 입력칸에 종목명·6자리 코드를 바로 입력하세요."
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+        default_stock_val = "" if picked_stock == "직접 입력" else picked_stock
+
+        with st.form("user_trade_journal_form", clear_on_submit=True):
+            if not is_mobile_client:
+                r1_c1, r1_c2, r1_c3 = st.columns([1.6, 1.4, 1.1], gap="small")
+            else:
+                r1_c1, r1_c2, r1_c3 = st.columns([1.2, 1.1, 1.0])
+            with r1_c1:
+                tj_stock = st.text_input(
+                    "종목명 또는 코드 *",
+                    value=default_stock_val,
+                    placeholder="예: 삼성전자 또는 005930",
+                    key="tj_input_stock",
+                )
+            with r1_c2:
+                tj_strategy = st.selectbox(
+                    "참고 전략",
+                    TRADE_STRATEGY_OPTIONS,
+                    index=0,
+                    key="tj_input_strategy",
+                )
+            with r1_c3:
+                tj_exit_reason = st.selectbox(
+                    "청산 구분",
+                    TRADE_EXIT_REASON_OPTIONS,
+                    index=0,
+                    key="tj_input_exit_reason",
+                )
+
+            if not is_mobile_client:
+                r2_c1, r2_c2, r2_c3, r2_c4 = st.columns([1.15, 0.9, 1.15, 0.8], gap="small")
+            else:
+                r2_c1, r2_c2 = st.columns(2)
+                r2_c3, r2_c4 = st.columns(2)
+            with r2_c1:
+                tj_entry_date = st.date_input("매수일자 *", value=today_date, key="tj_input_entry_date")
+            with r2_c2:
+                tj_entry_time = st.text_input("매수시각 (HH:MM) *", value="09:15", placeholder="09:15", key="tj_input_entry_time")
+            with r2_c3:
+                tj_entry_price = st.number_input("매수가 (원) *", min_value=0, value=0, step=100, key="tj_input_entry_price")
+            with r2_c4:
+                tj_shares = st.number_input("수량 (주)", min_value=1, value=1, step=1, key="tj_input_shares")
+
+            if not is_mobile_client:
+                r3_c1, r3_c2, r3_c3, r3_c4 = st.columns([1.15, 0.9, 1.15, 1.4], gap="small")
+            else:
+                r3_c1, r3_c2 = st.columns(2)
+                r3_c3, r3_c4 = st.columns(2)
+            with r3_c1:
+                tj_exit_date = st.date_input("매도일자", value=today_date, key="tj_input_exit_date")
+            with r3_c2:
+                tj_exit_time = st.text_input("매도시각 (HH:MM)", value=now_hhmm, placeholder="10:30", key="tj_input_exit_time")
+            with r3_c3:
+                tj_exit_price = st.number_input("매도가 (원, 미청산 시 0)", min_value=0, value=0, step=100, key="tj_input_exit_price")
+            with r3_c4:
+                tj_notes = st.text_input("메모 (선택)", value="", placeholder="예: 2차 돌파 진입, 목표가 분할익절", key="tj_input_notes")
+
+            tj_submit = st.form_submit_button(
+                "실매매 기록 저장 & 최적화 반영",
+                type="primary",
+                use_container_width=True,
+            )
+
+            if tj_submit:
+                _target_stock = (tj_stock or "").strip() or ("" if picked_stock == "직접 입력" else picked_stock)
+                if not _target_stock:
+                    st.error("종목명 또는 종목코드를 입력해 주세요.")
+                elif float(tj_entry_price or 0) <= 0:
+                    st.error("매수가는 0보다 큰 금액을 입력해 주세요.")
+                else:
+                    try:
+                        saved_tr = record_user_trade(
+                            stock_query=_target_stock,
+                            entry_date=tj_entry_date,
+                            entry_time=tj_entry_time,
+                            entry_price=float(tj_entry_price),
+                            exit_date=tj_exit_date if float(tj_exit_price or 0) > 0 and tj_exit_reason != "보유중(미청산)" else None,
+                            exit_time=tj_exit_time if float(tj_exit_price or 0) > 0 and tj_exit_reason != "보유중(미청산)" else None,
+                            exit_price=float(tj_exit_price) if float(tj_exit_price or 0) > 0 and tj_exit_reason != "보유중(미청산)" else None,
+                            shares=int(tj_shares),
+                            strategy_mode=tj_strategy,
+                            exit_reason=tj_exit_reason,
+                            notes=tj_notes,
+                            enrich_indicators=True,
+                        )
+                        _get_cached_meta_opt.clear()
+                        _updated_meta = _get_cached_meta_opt()
+                        if _updated_meta and _updated_meta.get("user_trade_feedback", {}).get("optimizer_active"):
+                            _new_props = _updated_meta.get("best_proposals") or {}
+                            if _new_props:
+                                st.session_state["pending_tuning_updates"] = _new_props
+                                st.session_state["_daily_opt_proposals"] = normalize_tuning_proposals(_new_props)
+                                try:
+                                    _now_sv = get_now_kst()
+                                    save_daily_opt_state({
+                                        "scheduled_time_kst": "08:59",
+                                        "trigger_source": "user_trade_feedback",
+                                        "last_run_at": _now_sv.strftime("%Y-%m-%d %H:%M:%S"),
+                                        "last_run_date": _now_sv.strftime("%Y-%m-%d"),
+                                        "settled_count": 0,
+                                        "weekly_days_verified": 5,
+                                        "best_horizon_key": str(_updated_meta.get("best_horizon_key", "monthly")),
+                                        "best_horizon_label": str(_updated_meta.get("best_horizon_label", "")),
+                                        "best_expected_return": float(_updated_meta.get("best_expected_return", 0.0)),
+                                        "best_expected_win_rate": float(_updated_meta.get("best_expected_win_rate", 50.0)),
+                                        "best_proposals": _new_props,
+                                        "status": "completed",
+                                    })
+                                except Exception:
+                                    pass
+                        if saved_tr.get("return_pct") is not None:
+                            _hm_txt = f" · 보유 {saved_tr['hold_minutes']}분" if saved_tr.get("hold_minutes") is not None else ""
+                            st.toast(
+                                f"저장 완료: {saved_tr['name']} ({saved_tr['code']}) | 순수익률 {saved_tr['return_pct']:+.2f}%{_hm_txt}"
+                            )
+                        else:
+                            st.toast(f"보유중 기록 저장 완료: {saved_tr['name']} ({saved_tr['code']})")
+                        st.rerun()
+                    except Exception as _save_err:
+                        st.error(f"실매매 기록 저장 오류: {_save_err}")
+
+    # Real-trade feedback analytics & logged history
+    fb = analyze_user_trade_feedback()
+    if fb.get("total_logged", 0) > 0:
+        if fb.get("total_trades", 0) > 0:
+            fc1, fc2, fc3, fc4 = st.columns(4)
+            with fc1:
+                st.metric(
+                    "실매매 청산 건수",
+                    f"{fb['total_trades']}건",
+                    delta=f"보유중 {fb['open_trades']}건" if fb["open_trades"] > 0 else "전량 청산",
+                )
+            with fc2:
+                st.metric(
+                    "실매매 승률",
+                    f"{fb['win_rate']:.1f}%",
+                    delta=f"{fb['hits']}승 / {fb['total_trades'] - fb['hits']}패",
+                )
+            with fc3:
+                st.metric(
+                    "실매매 평균 순수익률",
+                    f"{fb['avg_return_pct']:+.2f}%",
+                    delta=f"익절 {fb['avg_win_pct']:+.2f}% / 손절 {fb['avg_loss_pct']:+.2f}%",
+                )
+            with fc4:
+                _wt_lbl = f"가중치 {int(fb['optimizer_weight'] * 100)}% 반영중" if fb["optimizer_active"] else f"반영 대기 ({fb['total_trades']}/5건)"
+                st.metric(
+                    "평균 보유시간",
+                    f"{fb['avg_hold_minutes']:.0f}분",
+                    delta=_wt_lbl,
+                )
+
+            if fb.get("insights"):
+                _ins_html = "<br>".join(f"• {line}" for line in fb["insights"])
+                st.markdown(
+                    f"<div style='background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; padding:9px 12px; font-size:0.78rem; color:#334155; line-height:1.5; margin:6px 0 10px 0;'>"
+                    f"<strong style='color:#0F172A;'>[실매매 자동 진단 & 최적화 피드백]</strong><br>{_ins_html}</div>",
+                    unsafe_allow_html=True,
+                )
+
+            ts_df = fb.get("time_slot_summary")
+            st_df = fb.get("strategy_summary")
+            hd_df = fb.get("hold_summary")
+            if not is_mobile_client:
+                tb_c1, tb_c2 = st.columns(2, gap="small")
+                with tb_c1:
+                    if isinstance(ts_df, pd.DataFrame) and not ts_df.empty:
+                        st.markdown("**매수 시간대별 실매매 성적**")
+                        st.dataframe(ts_df, hide_index=True, use_container_width=True)
+                with tb_c2:
+                    if isinstance(st_df, pd.DataFrame) and not st_df.empty:
+                        st.markdown("**전략별 실매매 성적**")
+                        st.dataframe(st_df, hide_index=True, use_container_width=True)
+            else:
+                if isinstance(ts_df, pd.DataFrame) and not ts_df.empty:
+                    st.markdown("**매수 시간대별 실매매 성적**")
+                    st.dataframe(ts_df, hide_index=True, use_container_width=True)
+                if isinstance(st_df, pd.DataFrame) and not st_df.empty:
+                    st.markdown("**전략별 실매매 성적**")
+                    st.dataframe(st_df, hide_index=True, use_container_width=True)
+
+            if isinstance(hd_df, pd.DataFrame) and not hd_df.empty:
+                with st.expander("[보유 시간대별 성과 보기]", expanded=False):
+                    st.dataframe(hd_df, hide_index=True, use_container_width=True)
+        else:
+            st.info(fb["insights"][0])
+
+        with st.expander(f"[저장된 내 실매매 기록 조회 / 삭제 ({fb['total_logged']}건)]", expanded=False):
+            df_logged = list_user_trades(limit=200)
+            if not df_logged.empty:
+                disp_tr = pd.DataFrame({
+                    "ID": df_logged["id"],
+                    "매수일시": df_logged["entry_date"].astype(str) + " " + df_logged["entry_time"].astype(str),
+                    "종목명": df_logged["name"],
+                    "코드": df_logged["code"],
+                    "전략": df_logged["strategy_mode"],
+                    "매수가": df_logged["entry_price"].map(lambda v: f"{v:,.0f}"),
+                    "매도일시": [
+                        f"{xd} {xt}".strip() if pd.notna(xd) and str(xd).strip() else "보유중"
+                        for xd, xt in zip(df_logged["exit_date"], df_logged["exit_time"])
+                    ],
+                    "매도가": [f"{v:,.0f}" if pd.notna(v) else "-" for v in df_logged["exit_price"]],
+                    "순수익률(%)": [f"{v:+.2f}%" if pd.notna(v) else "-" for v in df_logged["return_pct"]],
+                    "보유(분)": [f"{int(v)}분" if pd.notna(v) else "-" for v in df_logged["hold_minutes"]],
+                    "구분": df_logged["exit_reason"],
+                    "메모": df_logged["notes"],
+                })
+                st.dataframe(disp_tr, hide_index=True, use_container_width=True)
+
+                del_c1, del_c2 = st.columns([2.5, 1.0], gap="small")
+                del_opts = [
+                    f"#{int(r['id'])} | {r['entry_date']} {r['entry_time']} | {r['name']} ({r['code']})"
+                    for _, r in df_logged.iterrows()
+                ]
+                with del_c1:
+                    del_choice = st.selectbox("삭제할 기록 선택", del_opts, key="tj_delete_select")
+                with del_c2:
+                    st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+                    if st.button("선택 기록 삭제", key="tj_delete_btn", use_container_width=True):
+                        try:
+                            _del_id = int(del_choice.split("|")[0].replace("#", "").strip())
+                            if delete_user_trade(_del_id):
+                                _get_cached_meta_opt.clear()
+                                st.toast(f"실매매 기록 #{_del_id}이 삭제되었습니다.")
+                                st.rerun()
+                        except Exception as _del_err:
+                            st.error(f"삭제 실패: {_del_err}")
 
 
 # =========================================================

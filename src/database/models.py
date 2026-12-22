@@ -120,18 +120,47 @@ def init_db(db_path: str = DB_PATH) -> None:
             CREATE TABLE IF NOT EXISTS trade_executions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 entry_date TEXT NOT NULL,
+                entry_time TEXT DEFAULT '',
                 code TEXT NOT NULL,
                 name TEXT NOT NULL,
                 entry_price REAL NOT NULL,
-                shares INTEGER NOT NULL,
+                shares INTEGER NOT NULL DEFAULT 1,
                 exit_date TEXT,
+                exit_time TEXT DEFAULT '',
                 exit_price REAL,
                 pnl_amount REAL,
                 return_pct REAL,
                 exit_reason TEXT,
+                strategy_mode TEXT DEFAULT '직접 판단/기타',
+                hold_minutes INTEGER,
+                entry_rsi REAL,
+                entry_vol_ratio REAL,
+                entry_open_gap_pct REAL,
+                entry_val_krw REAL,
+                entry_score REAL,
+                notes TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             )
         """)
+        # Non-destructive schema migration for existing trade_executions tables
+        cursor.execute("PRAGMA table_info(trade_executions)")
+        _te_cols = {row[1] for row in cursor.fetchall()}
+        _te_migrations = [
+            ("entry_time", "TEXT DEFAULT ''"),
+            ("exit_time", "TEXT DEFAULT ''"),
+            ("strategy_mode", "TEXT DEFAULT '직접 판단/기타'"),
+            ("hold_minutes", "INTEGER"),
+            ("entry_rsi", "REAL"),
+            ("entry_vol_ratio", "REAL"),
+            ("entry_open_gap_pct", "REAL"),
+            ("entry_val_krw", "REAL"),
+            ("entry_score", "REAL"),
+            ("notes", "TEXT DEFAULT ''"),
+        ]
+        for _col_name, _col_def in _te_migrations:
+            if _col_name not in _te_cols:
+                cursor.execute(f"ALTER TABLE trade_executions ADD COLUMN {_col_name} {_col_def}")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_trade_exec_date ON trade_executions(entry_date DESC, id DESC)")
 
         # 6. Portfolio Risk State
         cursor.execute("""

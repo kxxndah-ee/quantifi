@@ -1372,6 +1372,23 @@ def evaluate_multi_horizon_tuning_impact() -> Dict[str, Any]:
     if df_monthly.empty and not df_all.empty:
         df_monthly = df_all
 
+    # Load user's logged real trades and blend into empirical optimization once >= 5 settled trades exist
+    user_feedback: Dict[str, Any] = {}
+    try:
+        from src.database.trade_journal import analyze_user_trade_feedback
+        user_feedback = analyze_user_trade_feedback()
+    except Exception:
+        user_feedback = {}
+
+    if user_feedback.get("optimizer_active"):
+        enriched_user_df = user_feedback.get("enriched_trades_df")
+        if isinstance(enriched_user_df, pd.DataFrame) and not enriched_user_df.empty:
+            # Up-weight user's actual real-execution records (2x) inside the evaluation pool
+            weighted_user = pd.concat([enriched_user_df, enriched_user_df], ignore_index=True)
+            df_all = pd.concat([df_all, weighted_user], ignore_index=True) if not df_all.empty else weighted_user.copy()
+            df_monthly = pd.concat([df_monthly, weighted_user], ignore_index=True) if not df_monthly.empty else weighted_user.copy()
+            df_weekly = pd.concat([df_weekly, enriched_user_df], ignore_index=True) if not df_weekly.empty else enriched_user_df.copy()
+
     d_res = _optimize_horizon_from_trades(
         df_daily, "daily", "단기 정밀 진단 (최근 3거래일)", fallback_df=df_weekly if not df_weekly.empty else df_monthly
     )
@@ -1388,6 +1405,36 @@ def evaluate_multi_horizon_tuning_impact() -> Dict[str, Any]:
     horizons = [d_res, w_res, m_res]
     best_h = max(horizons, key=lambda h: (h.get("_selection_score", -1e9), h["expected_return"], h["expected_win_rate"]))
     best_key = best_h["key"]
+
+    # Apply calibrated real-trade feedback adjustments when >= 5 settled user trades exist
+    best_proposals = dict(best_h["proposals"])
+    user_feedback_note = ""
+    if user_feedback.get("optimizer_active"):
+        adj = user_feedback.get("feedback_adjustments") or {}
+        if adj.get("score_delta"):
+            new_sc = float(round(min(85.0, float(best_proposals.get("sc_min_screener_score", 70.0)) + float(adj["score_delta"])), 1))
+            best_proposals["sc_min_screener_score"] = new_sc
+            best_proposals["sc_min_score"] = new_sc
+        if adj.get("vol_min_delta"):
+            new_vol = float(round(min(2.0, float(best_proposals.get("sc_min_daytrade_vol_ratio", 1.1)) + float(adj["vol_min_delta"])), 2))
+            best_proposals["sc_min_daytrade_vol_ratio"] = new_vol
+        if adj.get("max_gap_delta"):
+            new_gap = float(round(max(1.5, float(best_proposals.get("sc_opt_max_open_gap", 2.5)) + float(adj["max_gap_delta"])), 2))
+            best_proposals["sc_opt_max_open_gap"] = new_gap
+        if adj.get("preferred_time_slot"):
+            best_proposals["sc_opt_preferred_time_slot"] = str(adj["preferred_time_slot"])
+        if adj.get("avoid_time_slot"):
+            best_proposals["sc_opt_avoid_time_slot"] = str(adj["avoid_time_slot"])
+        if adj.get("recommended_tp_pct"):
+            best_proposals["sc_opt_user_tp_pct"] = float(adj["recommended_tp_pct"])
+        if adj.get("recommended_sl_pct"):
+            best_proposals["sc_opt_user_sl_pct"] = float(adj["recommended_sl_pct"])
+
+        u_cnt = int(user_feedback.get("total_trades", 0))
+        u_wr = float(user_feedback.get("win_rate", 0.0))
+        u_ret = float(user_feedback.get("avg_return_pct", 0.0))
+        u_wt = int(round(float(user_feedback.get("optimizer_weight", 0.0)) * 100))
+        user_feedback_note = f" (사용자 실매매 {u_cnt}건 · 승률 {u_wr:.1f}% · 평균 {u_ret:+.2f}% 가중치 {u_wt}% 추가 반영)"
 
     comparative_rows = []
     for h in horizons:
@@ -1413,7 +1460,7 @@ def evaluate_multi_horizon_tuning_impact() -> Dict[str, Any]:
         f"최적 필터({best_h['description']}) 적용 시 {best_h['sample_count']}건 표본에서 "
         f"승률이 {best_h['baseline_win_rate']:.1f}% -> {best_h['expected_win_rate']:.1f}%로, "
         f"건당 평균 순수익률이 {best_h['baseline_return']:+.2f}% -> {best_h['expected_return']:+.2f}%로 "
-        f"가장 우수하게 개선되어 스크리너 핵심 필터에 자동 반영합니다."
+        f"가장 우수하게 개선되어 스크리너 핵심 필터에 자동 반영합니다.{user_feedback_note}"
     )
 
     def _public_detail(h: Dict[str, Any]) -> Dict[str, Any]:
@@ -1426,7 +1473,7 @@ def evaluate_multi_horizon_tuning_impact() -> Dict[str, Any]:
             "sample_count": h["sample_count"],
             "baseline_count": h["baseline_count"],
             "confidence": h["confidence"],
-            "proposals": h["proposals"],
+            "proposals": best_proposals if h["key"] == best_key else h["proposals"],
             "description": h["description"],
             "evaluation": h["evaluation"],
         }
@@ -1440,8 +1487,9 @@ def evaluate_multi_horizon_tuning_impact() -> Dict[str, Any]:
         "best_baseline_return": best_h["baseline_return"],
         "best_baseline_win_rate": best_h["baseline_win_rate"],
         "best_sample_count": best_h["sample_count"],
-        "best_proposals": best_h["proposals"],
+        "best_proposals": best_proposals,
         "best_rationale": best_rationale,
+        "user_trade_feedback": user_feedback,
         "horizon_details": {
             "daily": _public_detail(d_res),
             "weekly": _public_detail(w_res),

@@ -1,0 +1,593 @@
+"""
+Real Trade Execution Journal Manager & Empirical Feedback Analyzer.
+Allows users to log actual buy/sell executions (stock, entry date/time/price,
+exit date/time/price, strategy, exit reason) inside the app, enriches entries
+with Point-in-Time market indicators when available, and produces actionable
+time-of-day / holding-duration / strategy feedback consumed by the AI optimizer.
+"""
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+import re
+import numpy as np
+import pandas as pd
+
+from src.database.models import DB_PATH, get_db_connection, get_now_kst, init_db
+from src.core.execution import calculate_net_trade_return
+
+TRADE_STRATEGY_OPTIONS = [
+    "실시간 당일 단타",
+    "스나이퍼 고확신",
+    "주도주 종가배팅",
+    "5% 급등 타겟",
+    "장전 시초가 공략",
+    "일반 퀀트 스코어링",
+    "직접 판단/기타",
+]
+
+TRADE_EXIT_REASON_OPTIONS = [
+    "익절",
+    "분할익절",
+    "손절",
+    "종가청산",
+    "보유중(미청산)",
+    "기타청산",
+]
+
+
+def _normalize_hhmm(raw_time: Optional[str], default: str = "09:15") -> str:
+    """Normalizes time input ('9:15', '0915', '09:15:00', datetime.time) into 'HH:MM'."""
+    if raw_time is None:
+        return default
+    if hasattr(raw_time, "strftime"):
+        return raw_time.strftime("%H:%M")
+    txt = str(raw_time).strip()
+    if not txt:
+        return default
+    digits = re.sub(r"[^0-9]", "", txt)
+    if ":" in txt:
+        parts = txt.split(":")
+        try:
+            hh = int(parts[0])
+            mm = int(parts[1])
+            if 0 <= hh <= 23 and 0 <= mm <= 59:
+                return f"{hh:02d}:{mm:02d}"
+        except (ValueError, IndexError):
+            pass
+    if len(digits) == 4:
+        hh, mm = int(digits[:2]), int(digits[2:])
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            return f"{hh:02d}:{mm:02d}"
+    if len(digits) == 3:
+        hh, mm = int(digits[:1]), int(digits[1:])
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            return f"{hh:02d}:{mm:02d}"
+    return default
+
+
+def _normalize_ymd(raw_date: Any, default: Optional[str] = None) -> str:
+    if raw_date is None:
+        return default or get_now_kst().strftime("%Y-%m-%d")
+    if hasattr(raw_date, "strftime"):
+        return raw_date.strftime("%Y-%m-%d")
+    txt = str(raw_date).strip()
+    m = re.search(r"(\d{4}-\d{2}-\d{2})", txt)
+    if m:
+        return m.group(1)
+    return default or get_now_kst().strftime("%Y-%m-%d")
+
+
+def compute_hold_minutes(
+    entry_date: str,
+    entry_time: str,
+    exit_date: Optional[str],
+    exit_time: Optional[str],
+) -> Optional[int]:
+    """Calculates elapsed holding time in minutes between buy and sell timestamps."""
+    if not exit_date:
+        return None
+    try:
+        t0 = datetime.strptime(f"{entry_date} {_normalize_hhmm(entry_time, '09:00')}", "%Y-%m-%d %H:%M")
+        t1 = datetime.strptime(f"{exit_date} {_normalize_hhmm(exit_time, '15:15')}", "%Y-%m-%d %H:%M")
+        diff_min = int(round((t1 - t0).total_seconds() / 60.0))
+        return max(0, diff_min)
+    except Exception:
+        return None
+
+
+def classify_time_slot(entry_time: Optional[str]) -> str:
+    """Groups HH:MM entry time into meaningful KRX intraday trading sessions."""
+    hhmm = _normalize_hhmm(entry_time, "")
+    if not hhmm:
+        return "시각 미기록"
+    try:
+        hh, mm = [int(x) for x in hhmm.split(":")]
+        hm = hh * 100 + mm
+    except Exception:
+        return "시각 미기록"
+    if hm < 900:
+        return "08:00~09:00 장전/동시호가"
+    if hm < 930:
+        return "09:00~09:30 장초반"
+    if hm < 1030:
+        return "09:30~10:30 골든타임"
+    if hm < 1300:
+        return "10:30~13:00 중반/점심"
+    if hm < 1430:
+        return "13:00~14:30 오후장"
+    return "14:30~15:30 마감/종배"
+
+
+def classify_hold_bucket(hold_minutes: Optional[int], entry_date: str, exit_date: Optional[str]) -> str:
+    if hold_minutes is None:
+        return "보유중"
+    if exit_date and entry_date and exit_date > entry_date:
+        return "오버나이트(익일+)"
+    if hold_minutes < 15:
+        return "초단타(15분 미만)"
+    if hold_minutes < 60:
+        return "단타(15~60분)"
+    if hold_minutes < 180:
+        return "장중(1~3시간)"
+    return "당일종일(3시간+)"
+
+
+def resolve_stock_for_journal(
+    query_text: str,
+    db_path: str = DB_PATH,
+) -> Tuple[str, str]:
+    """
+    Resolves a user-typed stock name or 6-digit code against local universe/watchlist tables.
+    Falls back cleanly to the raw text if not found in local tables.
+    """
+    raw = str(query_text or "").strip()
+    if not raw:
+        return "", ""
+
+    # Support formats like "삼성전자 (005930)" or "005930 삼성전자"
+    code_match = re.search(r"\b(\d{6})\b", raw)
+    extracted_code = code_match.group(1) if code_match else ""
+    cleaned_name = re.sub(r"[\(\[]?\d{6}[\)\]]?", "", raw).strip()
+
+    try:
+        with get_db_connection(db_path) as conn:
+            cursor = conn.cursor()
+            if extracted_code:
+                for tbl in ("universe", "watchlist"):
+                    cursor.execute(f"SELECT code, name FROM {tbl} WHERE code = ? LIMIT 1", (extracted_code,))
+                    row = cursor.fetchone()
+                    if row:
+                        return str(row["code"]), str(row["name"])
+                return extracted_code, (cleaned_name or extracted_code)
+
+            q_compact = re.sub(r"\s+", "", raw).lower()
+            for tbl in ("watchlist", "universe"):
+                cursor.execute(f"SELECT code, name FROM {tbl}")
+                rows = cursor.fetchall()
+                # 1) Exact match
+                for r in rows:
+                    nm = str(r["name"] or "")
+                    if re.sub(r"\s+", "", nm).lower() == q_compact:
+                        return str(r["code"]), nm
+                # 2) Prefix / substring match (prefer shortest canonical name)
+                candidates = []
+                for r in rows:
+                    nm = str(r["name"] or "")
+                    nm_c = re.sub(r"\s+", "", nm).lower()
+                    if nm_c.startswith(q_compact) or q_compact in nm_c:
+                        candidates.append((len(nm_c), str(r["code"]), nm))
+                if candidates:
+                    candidates.sort(key=lambda x: x[0])
+                    return candidates[0][1], candidates[0][2]
+    except Exception:
+        pass
+
+    return (extracted_code or raw[:12]), (cleaned_name or raw)
+
+
+def _enrich_trade_market_indicators(
+    code: str,
+    entry_date: str,
+    entry_price: float,
+) -> Dict[str, Optional[float]]:
+    """
+    Best-effort enrichment of a logged trade with Point-in-Time technical indicators
+    from local OHLCV cache/fetcher. Never blocks or fails trade recording.
+    """
+    enriched: Dict[str, Optional[float]] = {
+        "entry_rsi": None,
+        "entry_vol_ratio": None,
+        "entry_open_gap_pct": None,
+        "entry_val_krw": None,
+        "entry_score": None,
+    }
+    if not code or not re.fullmatch(r"\d{6}", str(code)):
+        return enriched
+    try:
+        from src.collectors.market_data import fetch_ohlcv
+        from src.core.scoring import compute_point_in_time_indicators, calculate_score_for_row
+
+        df = fetch_ohlcv(code, start="2024-01-01", end=entry_date)
+        if df is None or df.empty or len(df) < 20:
+            return enriched
+
+        df_pit = df.loc[:entry_date].copy()
+        if df_pit.empty or len(df_pit) < 20:
+            return enriched
+
+        # Use T-1 bar for pre-entry score/indicators if entry_date is present, else latest bar
+        if len(df_pit) >= 21 and df_pit.index[-1].strftime("%Y-%m-%d") == entry_date:
+            t_bar = df_pit.iloc[-1]
+            df_t1 = df_pit.iloc[:-1]
+            prev_close = float(df_t1["Close"].iloc[-1])
+            t_open = float(t_bar["Open"])
+            if prev_close > 0 and t_open > 0:
+                enriched["entry_open_gap_pct"] = round(((t_open - prev_close) / prev_close) * 100.0, 2)
+        else:
+            df_t1 = df_pit
+            prev_close = float(df_t1["Close"].iloc[-1])
+            if prev_close > 0 and entry_price > 0:
+                enriched["entry_open_gap_pct"] = round(((entry_price - prev_close) / prev_close) * 100.0, 2)
+
+        df_ind = compute_point_in_time_indicators(df_t1)
+        if df_ind.empty:
+            return enriched
+
+        row = df_ind.iloc[-1]
+        score_res = calculate_score_for_row(row)
+        enriched["entry_score"] = round(float(score_res.get("score", 0.0)), 1)
+        enriched["entry_rsi"] = round(float(score_res["breakdown"].get("rsi_val", 50.0)), 1)
+        enriched["entry_vol_ratio"] = round(float(score_res["breakdown"].get("vol_ratio", 1.0)), 2)
+        t1_close = float(row.get("Close", 0.0) or 0.0)
+        vol_ma20 = float(row.get("VolMA20", 0.0) or 0.0)
+        if t1_close > 0 and vol_ma20 > 0:
+            enriched["entry_val_krw"] = round(t1_close * vol_ma20, 0)
+    except Exception:
+        pass
+    return enriched
+
+
+def record_user_trade(
+    stock_query: str,
+    entry_date: Any,
+    entry_time: Any,
+    entry_price: float,
+    exit_date: Optional[Any] = None,
+    exit_time: Optional[Any] = None,
+    exit_price: Optional[float] = None,
+    shares: int = 1,
+    strategy_mode: str = "실시간 당일 단타",
+    exit_reason: str = "익절",
+    notes: str = "",
+    enrich_indicators: bool = True,
+    db_path: str = DB_PATH,
+) -> Dict[str, Any]:
+    """
+    Saves a user's real trade execution into `trade_executions`.
+    Computes net return (after KRX transaction cost/tax), PnL amount, and holding minutes.
+    """
+    init_db(db_path)
+
+    entry_p = float(entry_price or 0.0)
+    if entry_p <= 0:
+        raise ValueError("매수가는 0보다 커야 합니다.")
+
+    code, name = resolve_stock_for_journal(stock_query, db_path=db_path)
+    if not code or not name:
+        raise ValueError("종목명 또는 종목코드를 입력해 주세요.")
+
+    e_date = _normalize_ymd(entry_date)
+    e_time = _normalize_hhmm(entry_time, "09:15")
+    qty = max(1, int(shares or 1))
+    strat = str(strategy_mode or "직접 판단/기타").strip() or "직접 판단/기타"
+    reason = str(exit_reason or "기타청산").strip() or "기타청산"
+    memo = str(notes or "").strip()
+
+    is_open_pos = (reason == "보유중(미청산)") or (exit_price is None or float(exit_price) <= 0)
+    if is_open_pos:
+        x_date = None
+        x_time = ""
+        x_price = None
+        hold_min = None
+        net_ret_pct = None
+        pnl_amt = None
+    else:
+        x_date = _normalize_ymd(exit_date, default=e_date)
+        x_time = _normalize_hhmm(exit_time, "15:15")
+        x_price = float(exit_price)
+        hold_min = compute_hold_minutes(e_date, e_time, x_date, x_time)
+        ret_info = calculate_net_trade_return(raw_entry_price=entry_p, raw_exit_price=x_price)
+        net_ret_pct = round(float(ret_info["net_return_pct"]), 2)
+        pnl_amt = round((entry_p * qty) * (net_ret_pct / 100.0), 0)
+
+    enriched = _enrich_trade_market_indicators(code, e_date, entry_p) if enrich_indicators else {
+        "entry_rsi": None,
+        "entry_vol_ratio": None,
+        "entry_open_gap_pct": None,
+        "entry_val_krw": None,
+        "entry_score": None,
+    }
+
+    now_str = get_now_kst().strftime("%Y-%m-%d %H:%M:%S")
+    with get_db_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO trade_executions (
+                entry_date, entry_time, code, name, entry_price, shares,
+                exit_date, exit_time, exit_price, pnl_amount, return_pct,
+                exit_reason, strategy_mode, hold_minutes,
+                entry_rsi, entry_vol_ratio, entry_open_gap_pct, entry_val_krw, entry_score,
+                notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                e_date, e_time, code, name, entry_p, qty,
+                x_date, x_time, x_price, pnl_amt, net_ret_pct,
+                reason, strat, hold_min,
+                enriched["entry_rsi"], enriched["entry_vol_ratio"],
+                enriched["entry_open_gap_pct"], enriched["entry_val_krw"], enriched["entry_score"],
+                memo, now_str,
+            ),
+        )
+        conn.commit()
+        trade_id = int(cursor.lastrowid)
+
+    return {
+        "id": trade_id,
+        "entry_date": e_date,
+        "entry_time": e_time,
+        "code": code,
+        "name": name,
+        "entry_price": entry_p,
+        "shares": qty,
+        "exit_date": x_date,
+        "exit_time": x_time,
+        "exit_price": x_price,
+        "pnl_amount": pnl_amt,
+        "return_pct": net_ret_pct,
+        "exit_reason": reason,
+        "strategy_mode": strat,
+        "hold_minutes": hold_min,
+        "notes": memo,
+        "created_at": now_str,
+        **enriched,
+    }
+
+
+def list_user_trades(limit: int = 200, db_path: str = DB_PATH) -> pd.DataFrame:
+    """Returns logged user trades ordered newest first."""
+    init_db(db_path)
+    try:
+        with get_db_connection(db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, entry_date, COALESCE(entry_time, '') AS entry_time,
+                       code, name, entry_price, shares,
+                       exit_date, COALESCE(exit_time, '') AS exit_time,
+                       exit_price, pnl_amount, return_pct,
+                       COALESCE(exit_reason, '') AS exit_reason,
+                       COALESCE(strategy_mode, '직접 판단/기타') AS strategy_mode,
+                       hold_minutes, entry_rsi, entry_vol_ratio,
+                       entry_open_gap_pct, entry_val_krw, entry_score,
+                       COALESCE(notes, '') AS notes, created_at
+                FROM trade_executions
+                ORDER BY entry_date DESC, COALESCE(entry_time, '') DESC, id DESC
+                LIMIT ?
+                """,
+                (int(limit),),
+            )
+            rows = [dict(r) for r in cursor.fetchall()]
+        return pd.DataFrame(rows)
+    except Exception:
+        return pd.DataFrame()
+
+
+def delete_user_trade(trade_id: int, db_path: str = DB_PATH) -> bool:
+    """Deletes a trade record by id."""
+    init_db(db_path)
+    with get_db_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM trade_executions WHERE id = ?", (int(trade_id),))
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def analyze_user_trade_feedback(db_path: str = DB_PATH) -> Dict[str, Any]:
+    """
+    Analyzes settled user trade logs to quantify:
+    - Overall realized win rate, average net return, avg win/loss, avg holding time
+    - Time-of-day (매수 시간대별) win rate and net return
+    - Strategy-mode (전략별) win rate and net return
+    - Holding-duration (보유시간별) win rate and net return
+    - Data-backed parameter feedback adjustments consumed by the AI optimizer
+    """
+    df_all = list_user_trades(limit=500, db_path=db_path)
+    if df_all.empty:
+        return {
+            "total_logged": 0,
+            "total_trades": 0,
+            "open_trades": 0,
+            "hits": 0,
+            "win_rate": 0.0,
+            "avg_return_pct": 0.0,
+            "avg_win_pct": 0.0,
+            "avg_loss_pct": 0.0,
+            "avg_hold_minutes": 0.0,
+            "optimizer_weight": 0.0,
+            "optimizer_active": False,
+            "time_slot_summary": pd.DataFrame(),
+            "strategy_summary": pd.DataFrame(),
+            "hold_summary": pd.DataFrame(),
+            "insights": ["아직 등록된 실매매 기록이 없습니다. 매수·매도 내역을 입력하면 시간대·보유시간·전략별 성과가 자동 분석되고 최적화에 반영됩니다."],
+            "feedback_adjustments": {},
+            "enriched_trades_df": pd.DataFrame(),
+        }
+
+    settled = df_all[df_all["return_pct"].notna()].copy()
+    open_cnt = int(len(df_all) - len(settled))
+    total_settled = int(len(settled))
+
+    if total_settled == 0:
+        return {
+            "total_logged": int(len(df_all)),
+            "total_trades": 0,
+            "open_trades": open_cnt,
+            "hits": 0,
+            "win_rate": 0.0,
+            "avg_return_pct": 0.0,
+            "avg_win_pct": 0.0,
+            "avg_loss_pct": 0.0,
+            "avg_hold_minutes": 0.0,
+            "optimizer_weight": 0.0,
+            "optimizer_active": False,
+            "time_slot_summary": pd.DataFrame(),
+            "strategy_summary": pd.DataFrame(),
+            "hold_summary": pd.DataFrame(),
+            "insights": [f"보유중(미청산) 종목 {open_cnt}건이 기록되어 있습니다. 매도 내역이 추가되면 실매매 성과 분석과 최적화 반영이 시작됩니다."],
+            "feedback_adjustments": {},
+            "enriched_trades_df": pd.DataFrame(),
+        }
+
+    settled["return_pct"] = pd.to_numeric(settled["return_pct"], errors="coerce").fillna(0.0)
+    settled["is_hit"] = settled["return_pct"] > 0
+    settled["time_slot"] = settled["entry_time"].apply(classify_time_slot)
+    settled["hold_bucket"] = [
+        classify_hold_bucket(
+            int(hm) if pd.notna(hm) else None,
+            str(ed),
+            str(xd) if pd.notna(xd) else None,
+        )
+        for hm, ed, xd in zip(settled["hold_minutes"], settled["entry_date"], settled["exit_date"])
+    ]
+
+    hits = int(settled["is_hit"].sum())
+    win_rate = round((hits / total_settled) * 100.0, 1)
+    avg_ret = round(float(settled["return_pct"].mean()), 2)
+    wins_s = settled.loc[settled["is_hit"], "return_pct"]
+    losses_s = settled.loc[~settled["is_hit"], "return_pct"]
+    avg_win = round(float(wins_s.mean()), 2) if not wins_s.empty else 0.0
+    avg_loss = round(float(losses_s.mean()), 2) if not losses_s.empty else 0.0
+    valid_holds = pd.to_numeric(settled["hold_minutes"], errors="coerce").dropna()
+    avg_hold_min = round(float(valid_holds.mean()), 1) if not valid_holds.empty else 0.0
+
+    def _agg_table(group_col: str, label_col: str) -> pd.DataFrame:
+        grp = settled.groupby(group_col, dropna=False).agg(
+            거래수=("return_pct", "count"),
+            적중수=("is_hit", "sum"),
+            평균수익률=("return_pct", "mean"),
+        ).reset_index()
+        grp["승률(%)"] = (grp["적중수"] / grp["거래수"] * 100.0).round(1)
+        grp["평균수익률(%)"] = grp["평균수익률"].round(2)
+        grp = grp.rename(columns={group_col: label_col})
+        return grp[[label_col, "거래수", "적중수", "승률(%)", "평균수익률(%)"]].sort_values(
+            by=["평균수익률(%)", "승률(%)"], ascending=False
+        ).reset_index(drop=True)
+
+    time_slot_df = _agg_table("time_slot", "매수 시간대")
+    strat_df = _agg_table("strategy_mode", "전략 구분")
+    hold_df = _agg_table("hold_bucket", "보유 시간")
+
+    # Optimizer blending weight: ramps smoothly from 0 (for < 5 trades) up to 0.50 (at 20+ trades)
+    optimizer_active = total_settled >= 5
+    optimizer_weight = round(min(0.50, total_settled / 40.0), 2) if optimizer_active else 0.0
+
+    insights: List[str] = []
+    adjustments: Dict[str, Any] = {}
+
+    # 1) Time-of-day alpha / weak slot detection
+    valid_slots = time_slot_df[(time_slot_df["매수 시간대"] != "시각 미기록") & (time_slot_df["거래수"] >= 2)]
+    if not valid_slots.empty:
+        best_slot = valid_slots.iloc[0]
+        worst_slot = valid_slots.iloc[-1]
+        if best_slot["평균수익률(%)"] > 0:
+            adjustments["preferred_time_slot"] = str(best_slot["매수 시간대"])
+            insights.append(
+                f"최우수 진입 시간대는 [{best_slot['매수 시간대']}] (승률 {best_slot['승률(%)']:.1f}%, 평균 {best_slot['평균수익률(%)']:+.2f}%, {int(best_slot['거래수'])}건)입니다."
+            )
+        if len(valid_slots) >= 2 and worst_slot["평균수익률(%)"] < -0.5 and worst_slot["승률(%)"] < 45.0:
+            adjustments["avoid_time_slot"] = str(worst_slot["매수 시간대"])
+            insights.append(
+                f"[{worst_slot['매수 시간대']}] 진입은 승률 {worst_slot['승률(%)']:.1f}% · 평균 {worst_slot['평균수익률(%)']:+.2f}%로 부진하여 진입 필터 강화/회피가 권장됩니다."
+            )
+            if "09:00~09:30" in str(worst_slot["매수 시간대"]):
+                adjustments["max_gap_delta"] = -0.3
+
+    # 2) Realized win/loss ratio -> TP/SL calibration
+    if not wins_s.empty and len(wins_s) >= 3:
+        p65_win = float(np.percentile(wins_s, 65))
+        rec_tp = round(min(5.0, max(2.0, p65_win)), 1)
+        adjustments["recommended_tp_pct"] = rec_tp
+    if not losses_s.empty and len(losses_s) >= 3:
+        median_loss = abs(float(np.median(losses_s)))
+        if median_loss >= 2.8:
+            adjustments["recommended_sl_pct"] = 2.0
+            insights.append(
+                f"실매매 평균 손실폭({avg_loss:.2f}%)이 커 손절 지연 경향이 보입니다. -2.0% 기계적 손절선 준수가 수익률 방어의 핵심입니다."
+            )
+        else:
+            adjustments["recommended_sl_pct"] = round(min(2.5, max(1.5, median_loss)), 1)
+
+    # 3) Overall defensive tightening when user's recent real win rate is below 50%
+    if optimizer_active and (win_rate < 50.0 or avg_ret < 0.0):
+        adjustments["score_delta"] = 2.0 if win_rate < 45.0 else 1.0
+        adjustments["vol_min_delta"] = 0.1
+        insights.append(
+            f"실매매 누적 승률 {win_rate:.1f}%({avg_ret:+.2f}%) 피드백을 반영해 최적화 시 최소 스코어(+{adjustments['score_delta']:.0f}점) 및 거래량 기준(+0.1배)을 보수적으로 상향 보정합니다."
+        )
+    elif optimizer_active:
+        insights.append(
+            f"실매매 누적 {total_settled}건(승률 {win_rate:.1f}%, 평균 {avg_ret:+.2f}%)이 AI 최적화에 {int(optimizer_weight * 100)}% 가중치로 자동 반영 중입니다."
+        )
+    else:
+        insights.append(
+            f"현재 청산 완료 {total_settled}건 기록됨 (5건 이상 누적 시 08:59 자동 최적화 파라미터에 실매매 가중치가 자동 반영됩니다)."
+        )
+
+    # 4) Build verifier-compatible enriched DataFrame for direct blending into grid search
+    enriched_mask = (
+        settled["entry_rsi"].notna()
+        & settled["entry_vol_ratio"].notna()
+        & settled["entry_val_krw"].notna()
+        & settled["entry_score"].notna()
+    )
+    enriched_sub = settled[enriched_mask].copy()
+    if not enriched_sub.empty:
+        enriched_trades_df = pd.DataFrame({
+            "pred_date": enriched_sub["entry_date"].astype(str),
+            "exec_date": enriched_sub["exit_date"].fillna(enriched_sub["entry_date"]).astype(str),
+            "strategy_mode": enriched_sub["strategy_mode"].astype(str),
+            "code": enriched_sub["code"].astype(str),
+            "t1_score": pd.to_numeric(enriched_sub["entry_score"], errors="coerce").fillna(70.0),
+            "t1_val_krw": pd.to_numeric(enriched_sub["entry_val_krw"], errors="coerce").fillna(15_000_000_000.0),
+            "rsi": pd.to_numeric(enriched_sub["entry_rsi"], errors="coerce").fillna(60.0),
+            "vol_ratio": pd.to_numeric(enriched_sub["entry_vol_ratio"], errors="coerce").fillna(1.2),
+            "open_gap_pct": pd.to_numeric(enriched_sub["entry_open_gap_pct"], errors="coerce").fillna(0.5),
+            "max_gain_pct": pd.to_numeric(enriched_sub["return_pct"], errors="coerce").fillna(0.0),
+            "close_gain_pct": pd.to_numeric(enriched_sub["return_pct"], errors="coerce").fillna(0.0),
+            "net_return_pct": pd.to_numeric(enriched_sub["return_pct"], errors="coerce").fillna(0.0),
+            "is_hit": enriched_sub["is_hit"].astype(bool),
+        })
+    else:
+        enriched_trades_df = pd.DataFrame()
+
+    return {
+        "total_logged": int(len(df_all)),
+        "total_trades": total_settled,
+        "open_trades": open_cnt,
+        "hits": hits,
+        "win_rate": win_rate,
+        "avg_return_pct": avg_ret,
+        "avg_win_pct": avg_win,
+        "avg_loss_pct": avg_loss,
+        "avg_hold_minutes": avg_hold_min,
+        "optimizer_weight": optimizer_weight,
+        "optimizer_active": optimizer_active,
+        "time_slot_summary": time_slot_df,
+        "strategy_summary": strat_df,
+        "hold_summary": hold_df,
+        "insights": insights,
+        "feedback_adjustments": adjustments,
+        "enriched_trades_df": enriched_trades_df,
+    }
