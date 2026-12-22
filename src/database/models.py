@@ -138,6 +138,9 @@ def init_db(db_path: str = DB_PATH) -> None:
                 entry_open_gap_pct REAL,
                 entry_val_krw REAL,
                 entry_score REAL,
+                trading_cost REAL DEFAULT 0,
+                commission REAL DEFAULT 0,
+                tax REAL DEFAULT 0,
                 notes TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             )
@@ -155,6 +158,9 @@ def init_db(db_path: str = DB_PATH) -> None:
             ("entry_open_gap_pct", "REAL"),
             ("entry_val_krw", "REAL"),
             ("entry_score", "REAL"),
+            ("trading_cost", "REAL DEFAULT 0"),
+            ("commission", "REAL DEFAULT 0"),
+            ("tax", "REAL DEFAULT 0"),
             ("notes", "TEXT DEFAULT ''"),
         ]
         for _col_name, _col_def in _te_migrations:

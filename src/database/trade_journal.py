@@ -74,8 +74,9 @@ def _hydrate_trades_from_json_if_empty(db_path: str = DB_PATH, json_path: str = 
                         exit_date, exit_time, exit_price, pnl_amount, return_pct,
                         exit_reason, strategy_mode, hold_minutes,
                         entry_rsi, entry_vol_ratio, entry_open_gap_pct, entry_val_krw, entry_score,
+                        trading_cost, commission, tax,
                         notes, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         rec.get("entry_date"),
@@ -97,6 +98,9 @@ def _hydrate_trades_from_json_if_empty(db_path: str = DB_PATH, json_path: str = 
                         float(rec["entry_open_gap_pct"]) if rec.get("entry_open_gap_pct") is not None else None,
                         float(rec["entry_val_krw"]) if rec.get("entry_val_krw") is not None else None,
                         float(rec["entry_score"]) if rec.get("entry_score") is not None else None,
+                        float(rec.get("trading_cost", 0.0) or 0.0),
+                        float(rec.get("commission", 0.0) or 0.0),
+                        float(rec.get("tax", 0.0) or 0.0),
                         rec.get("notes", ""),
                         rec.get("created_at") or get_now_kst().strftime("%Y-%m-%d %H:%M:%S"),
                     ),
@@ -127,6 +131,9 @@ def _sync_trades_to_json(db_path: str = DB_PATH, json_path: str = USER_TRADES_JS
                        COALESCE(strategy_mode, '실시간 당일 단타') AS strategy_mode,
                        hold_minutes, entry_rsi, entry_vol_ratio,
                        entry_open_gap_pct, entry_val_krw, entry_score,
+                       COALESCE(trading_cost, 0) AS trading_cost,
+                       COALESCE(commission, 0) AS commission,
+                       COALESCE(tax, 0) AS tax,
                        COALESCE(notes, '') AS notes, created_at
                 FROM trade_executions
                 ORDER BY id ASC
@@ -394,6 +401,26 @@ def _enrich_trade_market_indicators(
     return enriched
 
 
+def _resolve_trade_costs(
+    trading_cost: Optional[float],
+    commission: Optional[float],
+    tax: Optional[float],
+) -> Tuple[float, float, float, float]:
+    """
+    Normalizes (매매비용, 수수료, 세금) and computes effective total cost without double-counting:
+    - If `매매비용` is 0/blank while `수수료` or `세금` is given, `매매비용` auto-sums to `수수료 + 세금`.
+    - Otherwise effective total cost uses `매매비용` when > 0 (or `수수료 + 세금`).
+    Returns `(trading_cost_val, commission_val, tax_val, effective_total_cost)`.
+    """
+    tc = max(0.0, float(trading_cost or 0.0))
+    cm = max(0.0, float(commission or 0.0))
+    tx = max(0.0, float(tax or 0.0))
+    if tc <= 0.0 and (cm > 0.0 or tx > 0.0):
+        tc = round(cm + tx, 2)
+    effective = tc if tc > 0.0 else round(cm + tx, 2)
+    return round(tc, 2), round(cm, 2), round(tx, 2), round(effective, 2)
+
+
 def record_user_trade(
     stock_query: str,
     entry_date: Any,
@@ -405,13 +432,17 @@ def record_user_trade(
     shares: int = 1,
     strategy_mode: Optional[str] = "실시간 당일 단타",
     exit_reason: Optional[str] = None,
+    trading_cost: Optional[float] = 0.0,
+    commission: Optional[float] = 0.0,
+    tax: Optional[float] = 0.0,
     notes: str = "",
     enrich_indicators: bool = True,
     db_path: str = DB_PATH,
 ) -> Dict[str, Any]:
     """
     Saves a user's real trade execution into `trade_executions`.
-    Computes net return (after KRX transaction cost/tax), PnL amount, and holding minutes.
+    Computes return percentage (deducting user-entered trading_cost/commission/tax if any),
+    PnL amount, and holding minutes.
     """
     init_db(db_path)
 
@@ -428,6 +459,7 @@ def record_user_trade(
     qty = max(1, int(shares or 1))
     strat = str(strategy_mode or "실시간 당일 단타").strip() or "실시간 당일 단타"
     memo = str(notes or "").strip()
+    tc_val, cm_val, tx_val, eff_cost = _resolve_trade_costs(trading_cost, commission, tax)
 
     has_exit_price = exit_price is not None and float(exit_price) > 0
     if not exit_reason or not str(exit_reason).strip():
@@ -451,8 +483,10 @@ def record_user_trade(
         x_time = _normalize_hhmm(exit_time, "15:15")
         x_price = float(exit_price)
         hold_min = compute_hold_minutes(e_date, e_time, x_date, x_time)
-        net_ret_pct = round(((x_price - entry_p) / entry_p) * 100.0, 2)
-        pnl_amt = round((x_price - entry_p) * qty, 0)
+        gross_pnl = (x_price - entry_p) * qty
+        pnl_amt = round(gross_pnl - eff_cost, 0)
+        invested = entry_p * qty
+        net_ret_pct = round(((gross_pnl - eff_cost) / invested) * 100.0, 2) if invested > 0 else 0.0
 
     enriched = _enrich_trade_market_indicators(code, e_date, entry_p) if enrich_indicators else {
         "entry_rsi": None,
@@ -472,8 +506,9 @@ def record_user_trade(
                 exit_date, exit_time, exit_price, pnl_amount, return_pct,
                 exit_reason, strategy_mode, hold_minutes,
                 entry_rsi, entry_vol_ratio, entry_open_gap_pct, entry_val_krw, entry_score,
+                trading_cost, commission, tax,
                 notes, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 e_date, e_time, code, name, entry_p, qty,
@@ -481,6 +516,7 @@ def record_user_trade(
                 reason, strat, hold_min,
                 enriched["entry_rsi"], enriched["entry_vol_ratio"],
                 enriched["entry_open_gap_pct"], enriched["entry_val_krw"], enriched["entry_score"],
+                tc_val, cm_val, tx_val,
                 memo, now_str,
             ),
         )
@@ -505,6 +541,9 @@ def record_user_trade(
         "exit_reason": reason,
         "strategy_mode": strat,
         "hold_minutes": hold_min,
+        "trading_cost": tc_val,
+        "commission": cm_val,
+        "tax": tx_val,
         "notes": memo,
         "created_at": now_str,
         **enriched,
@@ -528,6 +567,9 @@ def list_user_trades(limit: int = 200, db_path: str = DB_PATH) -> pd.DataFrame:
                        COALESCE(strategy_mode, '직접 판단/기타') AS strategy_mode,
                        hold_minutes, entry_rsi, entry_vol_ratio,
                        entry_open_gap_pct, entry_val_krw, entry_score,
+                       COALESCE(trading_cost, 0) AS trading_cost,
+                       COALESCE(commission, 0) AS commission,
+                       COALESCE(tax, 0) AS tax,
                        COALESCE(notes, '') AS notes, created_at
                 FROM trade_executions
                 ORDER BY entry_date DESC, COALESCE(entry_time, '') DESC, id DESC
@@ -558,6 +600,9 @@ def get_user_trade(trade_id: int, db_path: str = DB_PATH) -> Optional[Dict[str, 
                        COALESCE(strategy_mode, '직접 판단/기타') AS strategy_mode,
                        hold_minutes, entry_rsi, entry_vol_ratio,
                        entry_open_gap_pct, entry_val_krw, entry_score,
+                       COALESCE(trading_cost, 0) AS trading_cost,
+                       COALESCE(commission, 0) AS commission,
+                       COALESCE(tax, 0) AS tax,
                        COALESCE(notes, '') AS notes, created_at
                 FROM trade_executions
                 WHERE id = ?
@@ -583,13 +628,16 @@ def update_user_trade(
     shares: int = 1,
     strategy_mode: str = "실시간 당일 단타",
     exit_reason: Optional[str] = None,
+    trading_cost: Optional[float] = None,
+    commission: Optional[float] = None,
+    tax: Optional[float] = None,
     notes: str = "",
     enrich_indicators: bool = True,
     db_path: str = DB_PATH,
 ) -> Optional[Dict[str, Any]]:
     """
     Updates an existing trade record in `trade_executions`, recalculating
-    holding minutes, net return %, PnL amount, and market indicators.
+    holding minutes, return %, PnL amount (accounting for user-entered costs), and indicators.
     """
     init_db(db_path)
     existing = get_user_trade(trade_id, db_path=db_path)
@@ -609,6 +657,11 @@ def update_user_trade(
     qty = max(1, int(shares or 1))
     strat = str(strategy_mode or "실시간 당일 단타").strip() or "실시간 당일 단타"
     memo = str(notes or "").strip()
+
+    tc_in = existing.get("trading_cost", 0.0) if trading_cost is None else trading_cost
+    cm_in = existing.get("commission", 0.0) if commission is None else commission
+    tx_in = existing.get("tax", 0.0) if tax is None else tax
+    tc_val, cm_val, tx_val, eff_cost = _resolve_trade_costs(tc_in, cm_in, tx_in)
 
     has_exit_price = exit_price is not None and float(exit_price) > 0
     if not exit_reason or not str(exit_reason).strip():
@@ -632,8 +685,10 @@ def update_user_trade(
         x_time = _normalize_hhmm(exit_time, "15:15")
         x_price = float(exit_price)
         hold_min = compute_hold_minutes(e_date, e_time, x_date, x_time)
-        net_ret_pct = round(((x_price - entry_p) / entry_p) * 100.0, 2)
-        pnl_amt = round((x_price - entry_p) * qty, 0)
+        gross_pnl = (x_price - entry_p) * qty
+        pnl_amt = round(gross_pnl - eff_cost, 0)
+        invested = entry_p * qty
+        net_ret_pct = round(((gross_pnl - eff_cost) / invested) * 100.0, 2) if invested > 0 else 0.0
 
     if enrich_indicators and (code != existing.get("code") or e_date != existing.get("entry_date") or existing.get("entry_rsi") is None):
         enriched = _enrich_trade_market_indicators(code, e_date, entry_p)
@@ -657,7 +712,8 @@ def update_user_trade(
                 pnl_amount = ?, return_pct = ?, exit_reason = ?,
                 strategy_mode = ?, hold_minutes = ?,
                 entry_rsi = ?, entry_vol_ratio = ?, entry_open_gap_pct = ?,
-                entry_val_krw = ?, entry_score = ?, notes = ?
+                entry_val_krw = ?, entry_score = ?,
+                trading_cost = ?, commission = ?, tax = ?, notes = ?
             WHERE id = ?
             """,
             (
@@ -667,7 +723,8 @@ def update_user_trade(
                 pnl_amt, net_ret_pct, reason,
                 strat, hold_min,
                 enriched["entry_rsi"], enriched["entry_vol_ratio"], enriched["entry_open_gap_pct"],
-                enriched["entry_val_krw"], enriched["entry_score"], memo,
+                enriched["entry_val_krw"], enriched["entry_score"],
+                tc_val, cm_val, tx_val, memo,
                 int(trade_id),
             ),
         )
@@ -693,6 +750,9 @@ def update_user_trade(
         "exit_reason": reason,
         "strategy_mode": strat,
         "hold_minutes": hold_min,
+        "trading_cost": tc_val,
+        "commission": cm_val,
+        "tax": tx_val,
         "notes": memo,
         "created_at": existing.get("created_at"),
         **enriched,
@@ -814,7 +874,7 @@ def apply_inline_trade_edits(
     if orig_df is None or edited_df is None or orig_df.empty or edited_df.empty:
         return []
 
-    check_cols = ["일시", "매수일시", "종목명", "코드", "전략", "매수가", "수량", "매도일시", "매도가", "구분", "메모"]
+    check_cols = ["일시", "매수일시", "종목명", "코드", "전략", "매수가", "수량", "매도일시", "매도가", "매매비용", "수수료", "세금", "구분", "메모"]
     updated_records: List[Dict[str, Any]] = []
     n_rows = min(len(orig_df), len(edited_df), len(row_ids))
     today_default = get_now_kst().strftime("%Y-%m-%d")
@@ -876,6 +936,9 @@ def apply_inline_trade_edits(
 
         new_strat = _cell_norm_str(new_row.get("전략")) or "실시간 당일 단타"
         new_notes = _cell_norm_str(new_row.get("메모"))
+        new_tc = _parse_number_cell(new_row.get("매매비용")) if "매매비용" in edited_df.columns else None
+        new_cm = _parse_number_cell(new_row.get("수수료")) if "수수료" in edited_df.columns else None
+        new_tx = _parse_number_cell(new_row.get("세금")) if "세금" in edited_df.columns else None
 
         res = update_user_trade(
             trade_id=tid,
@@ -889,6 +952,9 @@ def apply_inline_trade_edits(
             shares=shares_int,
             strategy_mode=new_strat,
             exit_reason=new_reason,
+            trading_cost=new_tc,
+            commission=new_cm,
+            tax=new_tx,
             notes=new_notes,
             enrich_indicators=enrich_indicators,
             db_path=db_path,

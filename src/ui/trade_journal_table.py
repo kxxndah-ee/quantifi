@@ -342,6 +342,9 @@ export default function(component) {
         { key: "entry_price", label: "매수가", cls: "tj-td-right", editable: true, type: "number" },
         { key: "exit_price", label: "매도가", cls: "tj-td-right", editable: true, type: "number" },
         { key: "return_disp", label: "수익률(%)", cls: "tj-td-right", editable: false },
+        { key: "trading_cost", label: "매매비용", cls: "tj-td-right", editable: true, type: "number" },
+        { key: "commission", label: "수수료", cls: "tj-td-right", editable: true, type: "number" },
+        { key: "tax", label: "세금", cls: "tj-td-right", editable: true, type: "number" },
         { key: "hold_disp", label: "보유(분)", cls: "tj-td-right", editable: false },
         { key: "exit_reason", label: "구분", cls: "tj-td-center", editable: true, type: "select", options: reasonOpts },
         { key: "notes", label: "메모", cls: "tj-td-left", editable: true },
@@ -637,6 +640,9 @@ export default function(component) {
                     shares: getRowVal(row, "shares"),
                     entry_price: getRowVal(row, "entry_price"),
                     exit_price: getRowVal(row, "exit_price"),
+                    trading_cost: getRowVal(row, "trading_cost"),
+                    commission: getRowVal(row, "commission"),
+                    tax: getRowVal(row, "tax"),
                     exit_reason: String(getRowVal(row, "exit_reason") || ""),
                     notes: String(getRowVal(row, "notes") || ""),
                 });
@@ -714,13 +720,16 @@ def build_trade_journal_table_payload(df_logged: pd.DataFrame) -> Dict[str, Any]
                 "entry_price": int(round(float(r["entry_price"]))) if pd.notna(r.get("entry_price")) else 0,
                 "exit_price": int(round(float(r["exit_price"]))) if pd.notna(r.get("exit_price")) else "",
                 "return_disp": f"{float(ret_v):+.2f}%" if pd.notna(ret_v) else "-",
+                "trading_cost": int(round(float(r["trading_cost"]))) if pd.notna(r.get("trading_cost")) else 0,
+                "commission": int(round(float(r["commission"]))) if pd.notna(r.get("commission")) else 0,
+                "tax": int(round(float(r["tax"]))) if pd.notna(r.get("tax")) else 0,
                 "hold_disp": f"{int(hold_v):,}분" if pd.notna(hold_v) else "-",
                 "exit_reason": str(r.get("exit_reason", "") or ""),
                 "notes": str(r.get("notes", "") or "") if pd.notna(r.get("notes")) else "",
             })
 
     sig = "|".join(
-        f"{x['id']}:{x['buy_dt']}:{x['sell_dt']}:{x['name']}:{x['code']}:{x['strategy_mode']}:{x['shares']}:{x['entry_price']}:{x['exit_price']}:{x['exit_reason']}:{x['notes']}"
+        f"{x['id']}:{x['buy_dt']}:{x['sell_dt']}:{x['name']}:{x['code']}:{x['strategy_mode']}:{x['shares']}:{x['entry_price']}:{x['exit_price']}:{x['trading_cost']}:{x['commission']}:{x['tax']}:{x['exit_reason']}:{x['notes']}"
         for x in rows
     )
     return {
@@ -797,6 +806,9 @@ def apply_v2_trade_edits(
             shares=shares_int,
             strategy_mode=str(item.get("strategy_mode", "") or "실시간 당일 단타"),
             exit_reason=new_reason,
+            trading_cost=_parse_number_cell(item.get("trading_cost")),
+            commission=_parse_number_cell(item.get("commission")),
+            tax=_parse_number_cell(item.get("tax")),
             notes=str(item.get("notes", "") or ""),
             enrich_indicators=enrich_indicators,
             db_path=target_db,

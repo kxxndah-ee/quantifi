@@ -328,6 +328,49 @@ class TestTradeJournal(unittest.TestCase):
         self.assertEqual(updated[0]["exit_reason"], "분할익절")
         self.assertEqual(updated[0]["notes"], "v2 수정 확인")
 
+    def test_trading_cost_commission_and_tax_calculation(self):
+        # 1) Commission + tax entered, trading_cost blank -> auto-sums trading_cost = 1500
+        tr = record_user_trade(
+            stock_query="005930",
+            entry_date="2026-12-22",
+            entry_time="09:15",
+            entry_price=10000,
+            exit_date="2026-12-22",
+            exit_time="10:00",
+            exit_price=10500,
+            shares=100,  # invested = 1,000,000, gross = +50,000 (+5.00%)
+            commission=500,
+            tax=1000,
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        self.assertEqual(tr["trading_cost"], 1500.0)
+        self.assertEqual(tr["commission"], 500.0)
+        self.assertEqual(tr["tax"], 1000.0)
+        self.assertEqual(tr["pnl_amount"], 48500.0)
+        self.assertAlmostEqual(tr["return_pct"], 4.85, places=2)
+
+        # 2) Explicit trading_cost entered alongside commission/tax -> no double counting
+        upd = update_user_trade(
+            trade_id=tr["id"],
+            stock_query="005930",
+            entry_date="2026-12-22",
+            entry_time="09:15",
+            entry_price=10000,
+            exit_date="2026-12-22",
+            exit_time="10:00",
+            exit_price=10500,
+            shares=100,
+            trading_cost=2000,
+            commission=500,
+            tax=1500,
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        self.assertEqual(upd["trading_cost"], 2000.0)
+        self.assertEqual(upd["pnl_amount"], 48000.0)
+        self.assertAlmostEqual(upd["return_pct"], 4.80, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

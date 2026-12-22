@@ -8340,6 +8340,41 @@ def render_user_trade_journal_section():
                     key=f"{_key_prefix}notes",
                 )
 
+            if not is_mobile_client:
+                r4_c1, r4_c2, r4_c3 = st.columns([1, 1, 1], gap="small")
+            else:
+                r4_c1, r4_c2, r4_c3 = st.columns(3, gap="small")
+            with r4_c1:
+                tj_trading_cost = st.number_input(
+                    "매매비용",
+                    min_value=0,
+                    value=None,
+                    step=10,
+                    placeholder="매매비용",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}trading_cost",
+                )
+            with r4_c2:
+                tj_commission = st.number_input(
+                    "수수료",
+                    min_value=0,
+                    value=None,
+                    step=10,
+                    placeholder="수수료",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}commission",
+                )
+            with r4_c3:
+                tj_tax = st.number_input(
+                    "세금",
+                    min_value=0,
+                    value=None,
+                    step=10,
+                    placeholder="세금",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}tax",
+                )
+
             tj_submit = st.form_submit_button(
                 _submit_label,
                 type="primary",
@@ -8367,6 +8402,9 @@ def render_user_trade_journal_section():
                             "shares": int(tj_shares or 1),
                             "strategy_mode": _chosen_strategy,
                             "exit_reason": tj_exit_reason,
+                            "trading_cost": float(tj_trading_cost or 0.0),
+                            "commission": float(tj_commission or 0.0),
+                            "tax": float(tj_tax or 0.0),
                             "notes": tj_notes or "",
                             "enrich_indicators": True,
                         }
