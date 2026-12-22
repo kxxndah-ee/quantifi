@@ -8101,21 +8101,49 @@ def render_unified_verification_and_tuning_section():
 def render_user_trade_journal_section():
     """
     In-app quick trade execution logger (stock, buy/sell date & time, price, strategy)
-    with automatic time-of-day / holding-duration / strategy feedback integrated into
-    the multi-horizon AI optimizer.
+    with inline placeholders, full edit/delete support, and automatic time-of-day /
+    holding-duration / strategy feedback integrated into the multi-horizon AI optimizer.
     """
     from src.database.trade_journal import (
         TRADE_STRATEGY_OPTIONS,
         TRADE_EXIT_REASON_OPTIONS,
         record_user_trade,
+        get_user_trade,
+        update_user_trade,
         list_user_trades,
         delete_user_trade,
         analyze_user_trade_feedback,
     )
 
     now_kst = get_now_kst()
-    today_date = now_kst.date()
-    now_hhmm = now_kst.strftime("%H:%M")
+    today_str = now_kst.strftime("%Y-%m-%d")
+
+    def _sync_user_trade_opt_state():
+        _get_cached_meta_opt.clear()
+        _updated_meta = _get_cached_meta_opt()
+        if _updated_meta and _updated_meta.get("user_trade_feedback", {}).get("optimizer_active"):
+            _new_props = _updated_meta.get("best_proposals") or {}
+            if _new_props:
+                st.session_state["pending_tuning_updates"] = _new_props
+                st.session_state["_daily_opt_proposals"] = normalize_tuning_proposals(_new_props)
+                try:
+                    _now_sv = get_now_kst()
+                    save_daily_opt_state({
+                        "scheduled_time_kst": "08:59",
+                        "trigger_source": "user_trade_feedback",
+                        "last_run_at": _now_sv.strftime("%Y-%m-%d %H:%M:%S"),
+                        "last_run_date": _now_sv.strftime("%Y-%m-%d"),
+                        "settled_count": 0,
+                        "weekly_days_verified": 5,
+                        "best_horizon_key": str(_updated_meta.get("best_horizon_key", "monthly")),
+                        "best_horizon_label": str(_updated_meta.get("best_horizon_label", "")),
+                        "best_expected_return": float(_updated_meta.get("best_expected_return", 0.0)),
+                        "best_expected_win_rate": float(_updated_meta.get("best_expected_win_rate", 50.0)),
+                        "best_proposals": _new_props,
+                        "status": "completed",
+                    })
+                except Exception:
+                    pass
 
     st.markdown("#### [내 실매매 간편 기록 & AI 최적화 피드백]")
     st.caption(
@@ -8123,59 +8151,91 @@ def render_user_trade_journal_section():
         "청산 거래 5건 이상 누적 시 매일 08:59 자동 최적화 및 재실행 파라미터에 실매매 가중치가 자동 반영됩니다."
     )
 
-    # Optional quick-pick from latest screener results so the user doesn't have to type stock names
-    quick_options = ["직접 입력"]
-    df_sc_latest = st.session_state.get("screened_results_df")
-    if isinstance(df_sc_latest, pd.DataFrame) and not df_sc_latest.empty and {"code", "name"}.issubset(df_sc_latest.columns):
-        for _, _r in df_sc_latest.head(30).iterrows():
-            _lbl = f"{_r['name']} ({_r['code']})"
-            if _lbl not in quick_options:
-                quick_options.append(_lbl)
+    # Check if editing an existing record
+    edit_trade_id = st.session_state.get("tj_edit_trade_id")
+    edit_rec = get_user_trade(int(edit_trade_id)) if edit_trade_id else None
+    if edit_trade_id and not edit_rec:
+        st.session_state.pop("tj_edit_trade_id", None)
+        edit_trade_id = None
+
+    if edit_rec:
+        _init_stock = f"{edit_rec['name']} ({edit_rec['code']})"
+        _strat_val = edit_rec.get("strategy_mode")
+        _init_strat_idx = TRADE_STRATEGY_OPTIONS.index(_strat_val) if _strat_val in TRADE_STRATEGY_OPTIONS else 0
+        _reason_val = edit_rec.get("exit_reason")
+        _init_reason_idx = TRADE_EXIT_REASON_OPTIONS.index(_reason_val) if _reason_val in TRADE_EXIT_REASON_OPTIONS else None
+        _init_edate = str(edit_rec.get("entry_date") or "")
+        _init_etime = str(edit_rec.get("entry_time") or "")
+        _init_eprice = int(round(float(edit_rec["entry_price"]))) if edit_rec.get("entry_price") is not None else None
+        _init_shares = int(edit_rec["shares"]) if edit_rec.get("shares") is not None else None
+        _init_xdate = str(edit_rec.get("exit_date") or "")
+        _init_xtime = str(edit_rec.get("exit_time") or "")
+        _init_xprice = int(round(float(edit_rec["exit_price"]))) if edit_rec.get("exit_price") is not None else None
+        _init_notes = str(edit_rec.get("notes") or "")
+        _form_key = f"user_trade_journal_form_edit_{edit_rec['id']}"
+        _key_prefix = f"tj_edit_{edit_rec['id']}_"
+        _submit_label = f"매매 기록 #{edit_rec['id']} 수정 저장 & 최적화 반영"
+    else:
+        _init_stock = ""
+        _init_strat_idx = None
+        _init_reason_idx = None
+        _init_edate = ""
+        _init_etime = ""
+        _init_eprice = None
+        _init_shares = None
+        _init_xdate = ""
+        _init_xtime = ""
+        _init_xprice = None
+        _init_notes = ""
+        _form_key = "user_trade_journal_form_new"
+        _key_prefix = "tj_new_"
+        _submit_label = "실매매 기록 저장 & 최적화 반영"
 
     with st.container(border=True):
-        qp_col1, qp_col2 = st.columns([2.2, 2.8], gap="small") if not is_mobile_client else st.columns([1.0, 1.0])
-        with qp_col1:
-            picked_stock = st.selectbox(
-                "최근 스크리닝 종목 빠른 선택 (선택)",
-                quick_options,
-                index=0,
-                key="tj_quick_pick_stock",
-            )
-        with qp_col2:
-            st.markdown(
-                "<div style='font-size:0.75rem; color:#64748B; padding-top:26px;'>"
-                "스크리닝 종목을 고르거나 아래 입력칸에 종목명·6자리 코드를 바로 입력하세요."
-                "</div>",
-                unsafe_allow_html=True,
-            )
+        if edit_rec:
+            eb_c1, eb_c2 = st.columns([3.8, 1.2], vertical_alignment="center", gap="small")
+            with eb_c1:
+                st.markdown(
+                    f"<div style='background:#EFF6FF; border:1px solid #BFDBFE; border-radius:6px; padding:7px 11px; font-size:0.80rem; color:#1E40AF; font-weight:600;'>"
+                    f"[수정 모드] #{edit_rec['id']} · {edit_rec['name']} ({edit_rec['code']}) · {edit_rec['entry_date']} {edit_rec.get('entry_time', '')} 기록을 수정 중입니다."
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
+            with eb_c2:
+                if st.button("수정 취소", key="tj_cancel_edit_btn", use_container_width=True):
+                    st.session_state.pop("tj_edit_trade_id", None)
+                    st.rerun()
 
-        default_stock_val = "" if picked_stock == "직접 입력" else picked_stock
-
-        with st.form("user_trade_journal_form", clear_on_submit=True):
+        with st.form(_form_key, clear_on_submit=(not bool(edit_rec))):
             if not is_mobile_client:
                 r1_c1, r1_c2, r1_c3 = st.columns([1.6, 1.4, 1.1], gap="small")
             else:
                 r1_c1, r1_c2, r1_c3 = st.columns([1.2, 1.1, 1.0])
             with r1_c1:
                 tj_stock = st.text_input(
-                    "종목명 또는 코드 *",
-                    value=default_stock_val,
-                    placeholder="예: 삼성전자 또는 005930",
-                    key="tj_input_stock",
+                    "종목명 또는 코드",
+                    value=_init_stock,
+                    placeholder="종목명 또는 코드 (예: 삼성전자, 005930)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}stock",
                 )
             with r1_c2:
                 tj_strategy = st.selectbox(
                     "참고 전략",
                     TRADE_STRATEGY_OPTIONS,
-                    index=0,
-                    key="tj_input_strategy",
+                    index=_init_strat_idx,
+                    placeholder="참고 전략 (기본: 실시간 당일 단타)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}strategy",
                 )
             with r1_c3:
                 tj_exit_reason = st.selectbox(
                     "청산 구분",
                     TRADE_EXIT_REASON_OPTIONS,
-                    index=0,
-                    key="tj_input_exit_reason",
+                    index=_init_reason_idx,
+                    placeholder="청산 구분 (미선택 시 자동판정)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}exit_reason",
                 )
 
             if not is_mobile_client:
@@ -8184,13 +8244,41 @@ def render_user_trade_journal_section():
                 r2_c1, r2_c2 = st.columns(2)
                 r2_c3, r2_c4 = st.columns(2)
             with r2_c1:
-                tj_entry_date = st.date_input("매수일자 *", value=today_date, key="tj_input_entry_date")
+                tj_entry_date = st.text_input(
+                    "매수일자",
+                    value=_init_edate,
+                    placeholder=f"매수일자 (기본: {today_str})",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}entry_date",
+                )
             with r2_c2:
-                tj_entry_time = st.text_input("매수시각 (HH:MM) *", value="09:15", placeholder="09:15", key="tj_input_entry_time")
+                tj_entry_time = st.text_input(
+                    "매수시각",
+                    value=_init_etime,
+                    placeholder="매수시각 (예: 09:15)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}entry_time",
+                )
             with r2_c3:
-                tj_entry_price = st.number_input("매수가 (원) *", min_value=0, value=0, step=100, key="tj_input_entry_price")
+                tj_entry_price = st.number_input(
+                    "매수가",
+                    min_value=0,
+                    value=_init_eprice,
+                    step=100,
+                    placeholder="매수가 (원)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}entry_price",
+                )
             with r2_c4:
-                tj_shares = st.number_input("수량 (주)", min_value=1, value=1, step=1, key="tj_input_shares")
+                tj_shares = st.number_input(
+                    "수량",
+                    min_value=1,
+                    value=_init_shares,
+                    step=1,
+                    placeholder="수량 (주)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}shares",
+                )
 
             if not is_mobile_client:
                 r3_c1, r3_c2, r3_c3, r3_c4 = st.columns([1.15, 0.9, 1.15, 1.4], gap="small")
@@ -8198,77 +8286,89 @@ def render_user_trade_journal_section():
                 r3_c1, r3_c2 = st.columns(2)
                 r3_c3, r3_c4 = st.columns(2)
             with r3_c1:
-                tj_exit_date = st.date_input("매도일자", value=today_date, key="tj_input_exit_date")
+                tj_exit_date = st.text_input(
+                    "매도일자",
+                    value=_init_xdate,
+                    placeholder="매도일자 (미입력 시 매수일)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}exit_date",
+                )
             with r3_c2:
-                tj_exit_time = st.text_input("매도시각 (HH:MM)", value=now_hhmm, placeholder="10:30", key="tj_input_exit_time")
+                tj_exit_time = st.text_input(
+                    "매도시각",
+                    value=_init_xtime,
+                    placeholder="매도시각 (예: 10:10)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}exit_time",
+                )
             with r3_c3:
-                tj_exit_price = st.number_input("매도가 (원, 미청산 시 0)", min_value=0, value=0, step=100, key="tj_input_exit_price")
+                tj_exit_price = st.number_input(
+                    "매도가",
+                    min_value=0,
+                    value=_init_xprice,
+                    step=100,
+                    placeholder="매도가 (원, 미청산 시 비움)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}exit_price",
+                )
             with r3_c4:
-                tj_notes = st.text_input("메모 (선택)", value="", placeholder="예: 2차 돌파 진입, 목표가 분할익절", key="tj_input_notes")
+                tj_notes = st.text_input(
+                    "메모",
+                    value=_init_notes,
+                    placeholder="메모 (선택, 예: 2차 돌파 진입)",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}notes",
+                )
 
             tj_submit = st.form_submit_button(
-                "실매매 기록 저장 & 최적화 반영",
+                _submit_label,
                 type="primary",
                 use_container_width=True,
             )
 
             if tj_submit:
-                _target_stock = (tj_stock or "").strip() or ("" if picked_stock == "직접 입력" else picked_stock)
+                _target_stock = (tj_stock or "").strip()
                 if not _target_stock:
                     st.error("종목명 또는 종목코드를 입력해 주세요.")
-                elif float(tj_entry_price or 0) <= 0:
+                elif tj_entry_price is None or float(tj_entry_price) <= 0:
                     st.error("매수가는 0보다 큰 금액을 입력해 주세요.")
                 else:
                     try:
-                        saved_tr = record_user_trade(
-                            stock_query=_target_stock,
-                            entry_date=tj_entry_date,
-                            entry_time=tj_entry_time,
-                            entry_price=float(tj_entry_price),
-                            exit_date=tj_exit_date if float(tj_exit_price or 0) > 0 and tj_exit_reason != "보유중(미청산)" else None,
-                            exit_time=tj_exit_time if float(tj_exit_price or 0) > 0 and tj_exit_reason != "보유중(미청산)" else None,
-                            exit_price=float(tj_exit_price) if float(tj_exit_price or 0) > 0 and tj_exit_reason != "보유중(미청산)" else None,
-                            shares=int(tj_shares),
-                            strategy_mode=tj_strategy,
-                            exit_reason=tj_exit_reason,
-                            notes=tj_notes,
-                            enrich_indicators=True,
-                        )
-                        _get_cached_meta_opt.clear()
-                        _updated_meta = _get_cached_meta_opt()
-                        if _updated_meta and _updated_meta.get("user_trade_feedback", {}).get("optimizer_active"):
-                            _new_props = _updated_meta.get("best_proposals") or {}
-                            if _new_props:
-                                st.session_state["pending_tuning_updates"] = _new_props
-                                st.session_state["_daily_opt_proposals"] = normalize_tuning_proposals(_new_props)
-                                try:
-                                    _now_sv = get_now_kst()
-                                    save_daily_opt_state({
-                                        "scheduled_time_kst": "08:59",
-                                        "trigger_source": "user_trade_feedback",
-                                        "last_run_at": _now_sv.strftime("%Y-%m-%d %H:%M:%S"),
-                                        "last_run_date": _now_sv.strftime("%Y-%m-%d"),
-                                        "settled_count": 0,
-                                        "weekly_days_verified": 5,
-                                        "best_horizon_key": str(_updated_meta.get("best_horizon_key", "monthly")),
-                                        "best_horizon_label": str(_updated_meta.get("best_horizon_label", "")),
-                                        "best_expected_return": float(_updated_meta.get("best_expected_return", 0.0)),
-                                        "best_expected_win_rate": float(_updated_meta.get("best_expected_win_rate", 50.0)),
-                                        "best_proposals": _new_props,
-                                        "status": "completed",
-                                    })
-                                except Exception:
-                                    pass
-                        if saved_tr.get("return_pct") is not None:
+                        _chosen_strategy = tj_strategy or "실시간 당일 단타"
+                        _has_exit = (tj_exit_price is not None and float(tj_exit_price) > 0 and tj_exit_reason != "보유중(미청산)")
+                        _payload = {
+                            "stock_query": _target_stock,
+                            "entry_date": (tj_entry_date or "").strip() or today_str,
+                            "entry_time": (tj_entry_time or "").strip() or "09:15",
+                            "entry_price": float(tj_entry_price),
+                            "exit_date": ((tj_exit_date or "").strip() or (tj_entry_date or "").strip() or today_str) if _has_exit else None,
+                            "exit_time": ((tj_exit_time or "").strip() or now_kst.strftime("%H:%M")) if _has_exit else None,
+                            "exit_price": float(tj_exit_price) if _has_exit else None,
+                            "shares": int(tj_shares or 1),
+                            "strategy_mode": _chosen_strategy,
+                            "exit_reason": tj_exit_reason,
+                            "notes": tj_notes or "",
+                            "enrich_indicators": True,
+                        }
+                        if edit_rec:
+                            saved_tr = update_user_trade(trade_id=int(edit_rec["id"]), **_payload)
+                            st.session_state.pop("tj_edit_trade_id", None)
+                            _action_word = "수정"
+                        else:
+                            saved_tr = record_user_trade(**_payload)
+                            _action_word = "저장"
+
+                        _sync_user_trade_opt_state()
+                        if saved_tr and saved_tr.get("return_pct") is not None:
                             _hm_txt = f" · 보유 {saved_tr['hold_minutes']}분" if saved_tr.get("hold_minutes") is not None else ""
                             st.toast(
-                                f"저장 완료: {saved_tr['name']} ({saved_tr['code']}) | 순수익률 {saved_tr['return_pct']:+.2f}%{_hm_txt}"
+                                f"{_action_word} 완료: {saved_tr['name']} ({saved_tr['code']}) | 순수익률 {saved_tr['return_pct']:+.2f}%{_hm_txt}"
                             )
-                        else:
-                            st.toast(f"보유중 기록 저장 완료: {saved_tr['name']} ({saved_tr['code']})")
+                        elif saved_tr:
+                            st.toast(f"보유중 기록 {_action_word} 완료: {saved_tr['name']} ({saved_tr['code']})")
                         st.rerun()
                     except Exception as _save_err:
-                        st.error(f"실매매 기록 저장 오류: {_save_err}")
+                        st.error(f"실매매 기록 처리 오류: {_save_err}")
 
     # Real-trade feedback analytics & logged history
     fb = analyze_user_trade_feedback()
@@ -8336,7 +8436,7 @@ def render_user_trade_journal_section():
         else:
             st.info(fb["insights"][0])
 
-        with st.expander(f"[저장된 내 실매매 기록 조회 / 삭제 ({fb['total_logged']}건)]", expanded=False):
+        with st.expander(f"[저장된 내 실매매 기록 조회 / 수정 / 삭제 ({fb['total_logged']}건)]", expanded=bool(edit_rec)):
             df_logged = list_user_trades(limit=200)
             if not df_logged.empty:
                 disp_tr = pd.DataFrame({
@@ -8346,6 +8446,7 @@ def render_user_trade_journal_section():
                     "코드": df_logged["code"],
                     "전략": df_logged["strategy_mode"],
                     "매수가": df_logged["entry_price"].map(lambda v: f"{v:,.0f}"),
+                    "수량": df_logged["shares"].map(lambda v: f"{int(v):,}" if pd.notna(v) else "1"),
                     "매도일시": [
                         f"{xd} {xt}".strip() if pd.notna(xd) and str(xd).strip() else "보유중"
                         for xd, xt in zip(df_logged["exit_date"], df_logged["exit_time"])
@@ -8358,20 +8459,38 @@ def render_user_trade_journal_section():
                 })
                 st.dataframe(disp_tr, hide_index=True, use_container_width=True)
 
-                del_c1, del_c2 = st.columns([2.5, 1.0], gap="small")
-                del_opts = [
+                act_opts = [
                     f"#{int(r['id'])} | {r['entry_date']} {r['entry_time']} | {r['name']} ({r['code']})"
                     for _, r in df_logged.iterrows()
                 ]
-                with del_c1:
-                    del_choice = st.selectbox("삭제할 기록 선택", del_opts, key="tj_delete_select")
-                with del_c2:
-                    st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+                if not is_mobile_client:
+                    act_c1, act_c2, act_c3 = st.columns([2.4, 0.9, 0.9], gap="small")
+                else:
+                    act_c1 = st.container()
+                    act_c2, act_c3 = st.columns(2, gap="small")
+                with act_c1:
+                    act_choice = st.selectbox(
+                        "수정 또는 삭제할 기록 선택",
+                        act_opts,
+                        label_visibility="collapsed",
+                        key="tj_action_select",
+                    )
+                with act_c2:
+                    if st.button("선택 기록 수정", key="tj_edit_btn", use_container_width=True):
+                        try:
+                            _edit_id = int(act_choice.split("|")[0].replace("#", "").strip())
+                            st.session_state["tj_edit_trade_id"] = _edit_id
+                            st.rerun()
+                        except Exception as _edit_err:
+                            st.error(f"수정 불러오기 실패: {_edit_err}")
+                with act_c3:
                     if st.button("선택 기록 삭제", key="tj_delete_btn", use_container_width=True):
                         try:
-                            _del_id = int(del_choice.split("|")[0].replace("#", "").strip())
+                            _del_id = int(act_choice.split("|")[0].replace("#", "").strip())
                             if delete_user_trade(_del_id):
-                                _get_cached_meta_opt.clear()
+                                if st.session_state.get("tj_edit_trade_id") == _del_id:
+                                    st.session_state.pop("tj_edit_trade_id", None)
+                                _sync_user_trade_opt_state()
                                 st.toast(f"실매매 기록 #{_del_id}이 삭제되었습니다.")
                                 st.rerun()
                         except Exception as _del_err:

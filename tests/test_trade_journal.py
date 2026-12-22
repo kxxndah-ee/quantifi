@@ -10,6 +10,8 @@ from unittest.mock import patch
 from src.database.models import init_db, get_db_connection
 from src.database.trade_journal import (
     record_user_trade,
+    get_user_trade,
+    update_user_trade,
     list_user_trades,
     delete_user_trade,
     analyze_user_trade_feedback,
@@ -81,6 +83,34 @@ class TestTradeJournal(unittest.TestCase):
 
         df = list_user_trades(db_path=self.db_path)
         self.assertEqual(len(df), 2)
+
+        # Update existing trade (e.g. fix exit time/price and date slash format)
+        updated = update_user_trade(
+            trade_id=saved["id"],
+            stock_query="삼성전자",
+            entry_date="2026/12/22",
+            entry_time="09:20",
+            entry_price=70000,
+            exit_date="2026/12/22",
+            exit_time="10:35",
+            exit_price=73500,
+            shares=20,
+            strategy_mode="스나이퍼 고확신",
+            exit_reason=None,  # auto-classifies as 익절
+            notes="수정 완료",
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        self.assertIsNotNone(updated)
+        self.assertEqual(updated["entry_date"], "2026-12-22")
+        self.assertEqual(updated["hold_minutes"], 75)
+        self.assertEqual(updated["shares"], 20)
+        self.assertEqual(updated["strategy_mode"], "스나이퍼 고확신")
+        self.assertEqual(updated["exit_reason"], "익절")
+        self.assertGreater(updated["return_pct"], 4.0)
+
+        fetched = get_user_trade(saved["id"], db_path=self.db_path)
+        self.assertEqual(fetched["notes"], "수정 완료")
 
         self.assertTrue(delete_user_trade(saved["id"], db_path=self.db_path))
         df_after = list_user_trades(db_path=self.db_path)

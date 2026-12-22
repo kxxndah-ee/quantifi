@@ -71,9 +71,14 @@ def _normalize_ymd(raw_date: Any, default: Optional[str] = None) -> str:
     if hasattr(raw_date, "strftime"):
         return raw_date.strftime("%Y-%m-%d")
     txt = str(raw_date).strip()
-    m = re.search(r"(\d{4}-\d{2}-\d{2})", txt)
+    if not txt:
+        return default or get_now_kst().strftime("%Y-%m-%d")
+    m = re.search(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", txt)
     if m:
-        return m.group(1)
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    digits = re.sub(r"[^0-9]", "", txt)
+    if len(digits) == 8:
+        return f"{digits[:4]}-{digits[4:6]}-{digits[6:8]}"
     return default or get_now_kst().strftime("%Y-%m-%d")
 
 
@@ -256,8 +261,8 @@ def record_user_trade(
     exit_time: Optional[Any] = None,
     exit_price: Optional[float] = None,
     shares: int = 1,
-    strategy_mode: str = "실시간 당일 단타",
-    exit_reason: str = "익절",
+    strategy_mode: Optional[str] = "실시간 당일 단타",
+    exit_reason: Optional[str] = None,
     notes: str = "",
     enrich_indicators: bool = True,
     db_path: str = DB_PATH,
@@ -279,11 +284,19 @@ def record_user_trade(
     e_date = _normalize_ymd(entry_date)
     e_time = _normalize_hhmm(entry_time, "09:15")
     qty = max(1, int(shares or 1))
-    strat = str(strategy_mode or "직접 판단/기타").strip() or "직접 판단/기타"
-    reason = str(exit_reason or "기타청산").strip() or "기타청산"
+    strat = str(strategy_mode or "실시간 당일 단타").strip() or "실시간 당일 단타"
     memo = str(notes or "").strip()
 
-    is_open_pos = (reason == "보유중(미청산)") or (exit_price is None or float(exit_price) <= 0)
+    has_exit_price = exit_price is not None and float(exit_price) > 0
+    if not exit_reason or not str(exit_reason).strip():
+        if not has_exit_price:
+            reason = "보유중(미청산)"
+        else:
+            reason = "익절" if float(exit_price) >= entry_p else "손절"
+    else:
+        reason = str(exit_reason).strip()
+
+    is_open_pos = (reason == "보유중(미청산)") or (not has_exit_price)
     if is_open_pos:
         x_date = None
         x_time = ""
@@ -382,6 +395,162 @@ def list_user_trades(limit: int = 200, db_path: str = DB_PATH) -> pd.DataFrame:
         return pd.DataFrame(rows)
     except Exception:
         return pd.DataFrame()
+
+
+def get_user_trade(trade_id: int, db_path: str = DB_PATH) -> Optional[Dict[str, Any]]:
+    """Fetches a single user trade record by id."""
+    init_db(db_path)
+    try:
+        with get_db_connection(db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, entry_date, COALESCE(entry_time, '') AS entry_time,
+                       code, name, entry_price, shares,
+                       exit_date, COALESCE(exit_time, '') AS exit_time,
+                       exit_price, pnl_amount, return_pct,
+                       COALESCE(exit_reason, '') AS exit_reason,
+                       COALESCE(strategy_mode, '직접 판단/기타') AS strategy_mode,
+                       hold_minutes, entry_rsi, entry_vol_ratio,
+                       entry_open_gap_pct, entry_val_krw, entry_score,
+                       COALESCE(notes, '') AS notes, created_at
+                FROM trade_executions
+                WHERE id = ?
+                LIMIT 1
+                """,
+                (int(trade_id),),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def update_user_trade(
+    trade_id: int,
+    stock_query: str,
+    entry_date: Any,
+    entry_time: Any,
+    entry_price: float,
+    exit_date: Optional[Any] = None,
+    exit_time: Optional[Any] = None,
+    exit_price: Optional[float] = None,
+    shares: int = 1,
+    strategy_mode: str = "실시간 당일 단타",
+    exit_reason: Optional[str] = None,
+    notes: str = "",
+    enrich_indicators: bool = True,
+    db_path: str = DB_PATH,
+) -> Optional[Dict[str, Any]]:
+    """
+    Updates an existing trade record in `trade_executions`, recalculating
+    holding minutes, net return %, PnL amount, and market indicators.
+    """
+    init_db(db_path)
+    existing = get_user_trade(trade_id, db_path=db_path)
+    if not existing:
+        return None
+
+    entry_p = float(entry_price or 0.0)
+    if entry_p <= 0:
+        raise ValueError("매수가는 0보다 커야 합니다.")
+
+    code, name = resolve_stock_for_journal(stock_query, db_path=db_path)
+    if not code or not name:
+        raise ValueError("종목명 또는 종목코드를 입력해 주세요.")
+
+    e_date = _normalize_ymd(entry_date)
+    e_time = _normalize_hhmm(entry_time, "09:15")
+    qty = max(1, int(shares or 1))
+    strat = str(strategy_mode or "실시간 당일 단타").strip() or "실시간 당일 단타"
+    memo = str(notes or "").strip()
+
+    has_exit_price = exit_price is not None and float(exit_price) > 0
+    if not exit_reason or not str(exit_reason).strip():
+        if not has_exit_price:
+            reason = "보유중(미청산)"
+        else:
+            reason = "익절" if float(exit_price) >= entry_p else "손절"
+    else:
+        reason = str(exit_reason).strip()
+
+    is_open_pos = (reason == "보유중(미청산)") or (not has_exit_price)
+    if is_open_pos:
+        x_date = None
+        x_time = ""
+        x_price = None
+        hold_min = None
+        net_ret_pct = None
+        pnl_amt = None
+    else:
+        x_date = _normalize_ymd(exit_date, default=e_date)
+        x_time = _normalize_hhmm(exit_time, "15:15")
+        x_price = float(exit_price)
+        hold_min = compute_hold_minutes(e_date, e_time, x_date, x_time)
+        ret_info = calculate_net_trade_return(raw_entry_price=entry_p, raw_exit_price=x_price)
+        net_ret_pct = round(float(ret_info["net_return_pct"]), 2)
+        pnl_amt = round((entry_p * qty) * (net_ret_pct / 100.0), 0)
+
+    if enrich_indicators and (code != existing.get("code") or e_date != existing.get("entry_date") or existing.get("entry_rsi") is None):
+        enriched = _enrich_trade_market_indicators(code, e_date, entry_p)
+    else:
+        enriched = {
+            "entry_rsi": existing.get("entry_rsi"),
+            "entry_vol_ratio": existing.get("entry_vol_ratio"),
+            "entry_open_gap_pct": existing.get("entry_open_gap_pct"),
+            "entry_val_krw": existing.get("entry_val_krw"),
+            "entry_score": existing.get("entry_score"),
+        }
+
+    with get_db_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE trade_executions SET
+                entry_date = ?, entry_time = ?, code = ?, name = ?,
+                entry_price = ?, shares = ?,
+                exit_date = ?, exit_time = ?, exit_price = ?,
+                pnl_amount = ?, return_pct = ?, exit_reason = ?,
+                strategy_mode = ?, hold_minutes = ?,
+                entry_rsi = ?, entry_vol_ratio = ?, entry_open_gap_pct = ?,
+                entry_val_krw = ?, entry_score = ?, notes = ?
+            WHERE id = ?
+            """,
+            (
+                e_date, e_time, code, name,
+                entry_p, qty,
+                x_date, x_time, x_price,
+                pnl_amt, net_ret_pct, reason,
+                strat, hold_min,
+                enriched["entry_rsi"], enriched["entry_vol_ratio"], enriched["entry_open_gap_pct"],
+                enriched["entry_val_krw"], enriched["entry_score"], memo,
+                int(trade_id),
+            ),
+        )
+        conn.commit()
+        if cursor.rowcount <= 0:
+            return None
+
+    return {
+        "id": int(trade_id),
+        "entry_date": e_date,
+        "entry_time": e_time,
+        "code": code,
+        "name": name,
+        "entry_price": entry_p,
+        "shares": qty,
+        "exit_date": x_date,
+        "exit_time": x_time,
+        "exit_price": x_price,
+        "pnl_amount": pnl_amt,
+        "return_pct": net_ret_pct,
+        "exit_reason": reason,
+        "strategy_mode": strat,
+        "hold_minutes": hold_min,
+        "notes": memo,
+        "created_at": existing.get("created_at"),
+        **enriched,
+    }
 
 
 def delete_user_trade(trade_id: int, db_path: str = DB_PATH) -> bool:
