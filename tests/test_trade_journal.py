@@ -371,6 +371,27 @@ class TestTradeJournal(unittest.TestCase):
         self.assertEqual(upd["pnl_amount"], 48000.0)
         self.assertAlmostEqual(upd["return_pct"], 4.80, places=2)
 
+        # 3) Inline edit changing tax only while trading_cost equals old sum -> auto-resyncs trading_cost
+        upd2 = update_user_trade(
+            trade_id=tr["id"],
+            stock_query="005930",
+            entry_date="2026-12-22",
+            entry_time="09:15",
+            entry_price=10000,
+            exit_date="2026-12-22",
+            exit_time="10:00",
+            exit_price=10500,
+            shares=100,
+            trading_cost=2000,
+            commission=500,
+            tax=2500,
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        self.assertEqual(upd2["trading_cost"], 3000.0)
+        self.assertEqual(upd2["pnl_amount"], 47000.0)
+        self.assertAlmostEqual(upd2["return_pct"], 4.70, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

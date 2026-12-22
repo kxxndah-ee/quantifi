@@ -409,15 +409,18 @@ def _resolve_trade_costs(
     """
     Normalizes (매매비용, 수수료, 세금) and computes effective total cost without double-counting:
     - If `매매비용` is 0/blank while `수수료` or `세금` is given, `매매비용` auto-sums to `수수료 + 세금`.
-    - Otherwise effective total cost uses `매매비용` when > 0 (or `수수료 + 세금`).
+    - If `수수료 + 세금` exceeds `매매비용`, `매매비용` and effective cost follow `수수료 + 세금`.
+    - Otherwise effective total cost uses `매매비용` when > 0 (avoiding double counting when
+      `매매비용` already represents `수수료 + 세금`).
     Returns `(trading_cost_val, commission_val, tax_val, effective_total_cost)`.
     """
     tc = max(0.0, float(trading_cost or 0.0))
     cm = max(0.0, float(commission or 0.0))
     tx = max(0.0, float(tax or 0.0))
-    if tc <= 0.0 and (cm > 0.0 or tx > 0.0):
-        tc = round(cm + tx, 2)
-    effective = tc if tc > 0.0 else round(cm + tx, 2)
+    parts_sum = round(cm + tx, 2)
+    if parts_sum > 0.0 and (tc <= 0.0 or parts_sum > tc):
+        tc = parts_sum
+    effective = tc if tc > 0.0 else parts_sum
     return round(tc, 2), round(cm, 2), round(tx, 2), round(effective, 2)
 
 
@@ -658,9 +661,20 @@ def update_user_trade(
     strat = str(strategy_mode or "실시간 당일 단타").strip() or "실시간 당일 단타"
     memo = str(notes or "").strip()
 
-    tc_in = existing.get("trading_cost", 0.0) if trading_cost is None else trading_cost
-    cm_in = existing.get("commission", 0.0) if commission is None else commission
-    tx_in = existing.get("tax", 0.0) if tax is None else tax
+    prev_tc = float(existing.get("trading_cost") or 0.0)
+    prev_cm = float(existing.get("commission") or 0.0)
+    prev_tx = float(existing.get("tax") or 0.0)
+    tc_in = prev_tc if trading_cost is None else float(trading_cost or 0.0)
+    cm_in = prev_cm if commission is None else float(commission or 0.0)
+    tx_in = prev_tx if tax is None else float(tax or 0.0)
+    # If user edited 수수료 or 세금 while leaving 매매비용 untouched at the old (수수료+세금) sum,
+    # automatically re-sync 매매비용 to the new (수수료+세금) sum.
+    if (
+        abs(tc_in - prev_tc) < 1e-6
+        and abs(prev_tc - (prev_cm + prev_tx)) < 1e-6
+        and (abs(cm_in - prev_cm) >= 1e-6 or abs(tx_in - prev_tx) >= 1e-6)
+    ):
+        tc_in = round(cm_in + tx_in, 2)
     tc_val, cm_val, tx_val, eff_cost = _resolve_trade_costs(tc_in, cm_in, tx_in)
 
     has_exit_price = exit_price is not None and float(exit_price) > 0
