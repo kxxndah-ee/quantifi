@@ -309,6 +309,16 @@ st.markdown("""
         clear: both !important;
         border-bottom: 1px solid #E2E8F0 !important;
     }
+    /* Prevent stale ghost duplicate top_nav_bar during Streamlit loading/reruns */
+    .st-key-top_nav_bar[data-stale="true"],
+    [data-stale="true"] .st-key-top_nav_bar,
+    div[data-testid="stElementContainer"][data-stale="true"]:has(.st-key-top_nav_bar),
+    div[data-testid="stVerticalBlock"][data-stale="true"]:has(.st-key-top_nav_bar) {
+        display: none !important;
+        height: 0px !important;
+        margin: 0px !important;
+        padding: 0px !important;
+    }
     .st-key-top_nav_bar iframe {
         margin-bottom: 0px !important;
         display: block !important;
@@ -2420,8 +2430,8 @@ MOBILE_TAB_NAMES = [
 
 PC_TAB_NAMES = [
     "1. 스크리너",
-    "2. 관심종목",
-    "3. 검증 및 최적화",
+    "2. 검증 및 최적화",
+    "3. 관심종목",
     "4. 비트코인",
 ]
 
@@ -2467,10 +2477,10 @@ def get_tab_name(role: str, tab_names: Optional[List[str]] = None) -> str:
         return names[0]
     if role == "qa":
         return names[1] if is_mobile_tabs else names[0]
-    if role == "watchlist":
-        return names[2] if is_mobile_tabs else names[1]
     if role == "verification":
-        return names[3] if is_mobile_tabs else names[2]
+        return names[3] if is_mobile_tabs else names[1]
+    if role == "watchlist":
+        return names[2]
     if role == "btc":
         return names[4] if is_mobile_tabs else names[3]
     return names[0]
@@ -2496,9 +2506,9 @@ def resolve_main_tab_nav(raw_nav: Any, tab_names: Optional[List[str]] = None) ->
     if "4" in cur:
         return get_tab_name("verification", names) if is_mobile_tabs else get_tab_name("btc", names)
     if "3" in cur:
-        return get_tab_name("watchlist", names) if is_mobile_tabs else get_tab_name("verification", names)
+        return get_tab_name("watchlist", names)
     if "2" in cur:
-        return get_tab_name("qa", names) if is_mobile_tabs else get_tab_name("watchlist", names)
+        return get_tab_name("qa", names) if is_mobile_tabs else get_tab_name("verification", names)
     return get_tab_name("screener", names)
 
 
@@ -2613,8 +2623,10 @@ def check_app_access() -> bool:
     if is_test_environment():
         return True
 
-    # Dedicated slot for authentication gate: guarantees 100% clean teardown without afterimage
+    # Dedicated fixed slots for authentication gate & cookie sync:
+    # Guarantees constant delta-path indices across every rerun so top_nav_bar never shifts or ghosts during loading.
     auth_slot = st.empty()
+    auth_cookie_slot = st.empty()
 
     # 1. Retrieve configured master password early so signed 8-hour session tokens can be verified
     import hmac
@@ -2672,7 +2684,43 @@ def check_app_access() -> bool:
         if toast_msg:
             st.toast(toast_msg)
 
-    # 2. Enforce 8-hour auto-logout on active session
+    def _finish_authenticated_render() -> bool:
+        _pend_ck = st.session_state.pop("_pending_auth_cookie_action", None)
+        if isinstance(_pend_ck, tuple) and len(_pend_ck) == 3 and _pend_ck[0] == "set":
+            with auth_cookie_slot:
+                sync_auth_session_cookie(
+                    action="set",
+                    token=str(_pend_ck[1]),
+                    max_age=int(_pend_ck[2]),
+                    cookie_name=AUTH_COOKIE_NAME,
+                )
+        else:
+            auth_cookie_slot.empty()
+        auth_slot.markdown(
+            """
+            <style>
+            .login-card-wrapper,
+            .qf-auth-root,
+            div:has(> .login-card-wrapper),
+            div:has(> .qf-auth-root),
+            div[data-testid="stForm"]:has(input[type="password"]),
+            div[data-testid="stElementContainer"]:has(.login-card-wrapper),
+            div[data-testid="stElementContainer"]:has(.qf-auth-root),
+            div[data-testid="stElementContainer"]:has(input[type="password"]) {
+                display: none !important;
+                height: 0 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+        return True
+
+    # 2. Enforce 9-hour auto-logout on active session
     if st.session_state.get("is_authenticated", False):
         _exp_at = st.session_state.get("auth_expires_at")
         if _exp_at is not None and _auth_time.time() >= float(_exp_at):
@@ -2684,40 +2732,9 @@ def check_app_access() -> bool:
         else:
             if _exp_at is None:
                 st.session_state["auth_expires_at"] = int(_auth_time.time()) + AUTH_SESSION_TTL_SECONDS
-            _pend_ck = st.session_state.pop("_pending_auth_cookie_action", None)
-            if isinstance(_pend_ck, tuple) and len(_pend_ck) == 3 and _pend_ck[0] == "set":
-                sync_auth_session_cookie(
-                    action="set",
-                    token=str(_pend_ck[1]),
-                    max_age=int(_pend_ck[2]),
-                    cookie_name=AUTH_COOKIE_NAME,
-                )
-            auth_slot.empty()
-            st.markdown(
-                """
-                <style>
-                .login-card-wrapper,
-                .qf-auth-root,
-                div:has(> .login-card-wrapper),
-                div:has(> .qf-auth-root),
-                div[data-testid="stForm"]:has(input[type="password"]),
-                div[data-testid="stElementContainer"]:has(.login-card-wrapper),
-                div[data-testid="stElementContainer"]:has(.qf-auth-root),
-                div[data-testid="stElementContainer"]:has(input[type="password"]) {
-                    display: none !important;
-                    height: 0 !important;
-                    margin: 0 !important;
-                    padding: 0 !important;
-                    visibility: hidden !important;
-                    pointer-events: none !important;
-                }
-                </style>
-                """,
-                unsafe_allow_html=True
-            )
-            return True
+            return _finish_authenticated_render()
 
-    # 2b. Restore valid 8-hour signed browser cookie automatically (zero-flicker across reloads/mobile sleep)
+    # 2b. Restore valid 9-hour signed browser cookie automatically (zero-flicker across reloads/mobile sleep)
     _cookie_expired_or_invalid = False
     if not st.session_state.get("_just_logged_out", False):
         try:
@@ -2728,8 +2745,7 @@ def check_app_access() -> bool:
                 if _ok_ck and _ck_exp:
                     st.session_state["is_authenticated"] = True
                     st.session_state["auth_expires_at"] = _ck_exp
-                    auth_slot.empty()
-                    return True
+                    return _finish_authenticated_render()
                 else:
                     _cookie_expired_or_invalid = True
         except Exception:
@@ -5488,7 +5504,7 @@ render_top_realtime_market_alert_banner()
 if is_mobile_client:
     tab1, tab2, tab3, tab4, tab5 = st.tabs(main_tab_names, default=main_tab_names[0], key="main_active_tab_nav", on_change="rerun")
 else:
-    tab1, tab3, tab4, tab5 = st.tabs(main_tab_names, default=main_tab_names[0], key="main_active_tab_nav", on_change="rerun")
+    tab1, tab4, tab3, tab5 = st.tabs(main_tab_names, default=main_tab_names[0], key="main_active_tab_nav", on_change="rerun")
     tab2 = None
 
 

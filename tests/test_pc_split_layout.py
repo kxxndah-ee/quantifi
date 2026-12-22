@@ -14,8 +14,8 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
             app.PC_TAB_NAMES,
             [
                 "1. 스크리너",
-                "2. 관심종목",
-                "3. 검증 및 최적화",
+                "2. 검증 및 최적화",
+                "3. 관심종목",
                 "4. 비트코인",
             ],
         )
@@ -70,8 +70,8 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         # PC 4-tab role resolution
         self.assertEqual(app.get_tab_name("screener", app.PC_TAB_NAMES), "1. 스크리너")
         self.assertEqual(app.get_tab_name("qa", app.PC_TAB_NAMES), "1. 스크리너")
-        self.assertEqual(app.get_tab_name("watchlist", app.PC_TAB_NAMES), "2. 관심종목")
-        self.assertEqual(app.get_tab_name("verification", app.PC_TAB_NAMES), "3. 검증 및 최적화")
+        self.assertEqual(app.get_tab_name("verification", app.PC_TAB_NAMES), "2. 검증 및 최적화")
+        self.assertEqual(app.get_tab_name("watchlist", app.PC_TAB_NAMES), "3. 관심종목")
         self.assertEqual(app.get_tab_name("btc", app.PC_TAB_NAMES), "4. 비트코인")
 
         # Mobile 5-tab role resolution
@@ -82,11 +82,12 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertEqual(app.get_tab_name("btc", app.MOBILE_TAB_NAMES), "5. 비트코인")
 
         # Legacy / cross-layout tab label normalization
-        self.assertEqual(app.resolve_main_tab_nav("4. 검증 및 최적화", app.PC_TAB_NAMES), "3. 검증 및 최적화")
+        self.assertEqual(app.resolve_main_tab_nav("4. 검증 및 최적화", app.PC_TAB_NAMES), "2. 검증 및 최적화")
+        self.assertEqual(app.resolve_main_tab_nav("3. 검증 및 최적화", app.PC_TAB_NAMES), "2. 검증 및 최적화")
         self.assertEqual(app.resolve_main_tab_nav("5. 비트코인", app.PC_TAB_NAMES), "4. 비트코인")
-        self.assertEqual(app.resolve_main_tab_nav("3. 관심종목", app.PC_TAB_NAMES), "2. 관심종목")
+        self.assertEqual(app.resolve_main_tab_nav("2. 관심종목", app.PC_TAB_NAMES), "3. 관심종목")
         self.assertEqual(app.resolve_main_tab_nav("2. Q&A", app.PC_TAB_NAMES), "1. 스크리너")
-        self.assertEqual(app.resolve_main_tab_nav("3. 검증 및 최적화", app.MOBILE_TAB_NAMES), "4. 검증 및 최적화")
+        self.assertEqual(app.resolve_main_tab_nav("2. 검증 및 최적화", app.MOBILE_TAB_NAMES), "4. 검증 및 최적화")
         self.assertEqual(app.resolve_main_tab_nav("4. 비트코인", app.MOBILE_TAB_NAMES), "5. 비트코인")
 
     def test_pc_split_structure_and_css_brace_balance(self):
@@ -200,6 +201,17 @@ class TestPCSplitAndMobilePreservation(unittest.TestCase):
         self.assertLess(dom_fn.index("[당일 국내 정규장 대응 가이드]"), dom_fn.index("[주요 섹터 및 수급 영향]"))
         self.assertNotIn("[당일 국내 정규장 대응 가이드]", us_fn)
         self.assertNotIn("[주요 섹터 및 수급 영향]", us_fn)
+
+    def test_top_nav_bar_no_stale_ghost_duplication(self):
+        app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
+        with open(app_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        # Constant delta slots in check_app_access + CSS guard against stale top_nav_bar
+        self.assertIn("auth_cookie_slot = st.empty()", content)
+        self.assertIn("def _finish_authenticated_render() -> bool:", content)
+        self.assertIn('.st-key-top_nav_bar[data-stale="true"]', content)
+        self.assertIn("tab1, tab4, tab3, tab5 = st.tabs(", content)
 
     def test_login_gate_header_card_removed(self):
         app_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
