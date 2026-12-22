@@ -336,20 +336,6 @@ st.markdown("""
         opacity: 0 !important;
         pointer-events: none !important;
     }
-    /* Match height of trade journal action selectbox and edit/delete buttons */
-    .st-key-tj_action_select [data-baseweb="select"] > div {
-        min-height: 38px !important;
-        height: 38px !important;
-        box-sizing: border-box !important;
-    }
-    .st-key-tj_edit_btn button,
-    .st-key-tj_delete_btn button {
-        min-height: 38px !important;
-        height: 38px !important;
-        padding-top: 0px !important;
-        padding-bottom: 0px !important;
-        box-sizing: border-box !important;
-    }
     .st-key-top_nav_bar iframe {
         margin-bottom: 0px !important;
         display: block !important;
@@ -2433,6 +2419,29 @@ st.markdown("""
             grid-template-columns: 1fr !important;
             gap: 6px !important;
         }
+    }
+    /* Trade journal action bar: force exact identical 38px height across selectbox and edit/delete buttons */
+    .st-key-tj_action_select [data-baseweb="select"] > div {
+        min-height: 38px !important;
+        height: 38px !important;
+        max-height: 38px !important;
+        box-sizing: border-box !important;
+        display: flex !important;
+        align-items: center !important;
+    }
+    .st-key-tj_edit_btn div.stButton > button,
+    .st-key-tj_edit_btn [data-testid="stBaseButton-secondary"],
+    .st-key-tj_edit_btn button,
+    .st-key-tj_delete_btn div.stButton > button,
+    .st-key-tj_delete_btn [data-testid="stBaseButton-secondary"],
+    .st-key-tj_delete_btn button {
+        min-height: 38px !important;
+        height: 38px !important;
+        max-height: 38px !important;
+        padding-top: 0px !important;
+        padding-bottom: 0px !important;
+        line-height: 36px !important;
+        box-sizing: border-box !important;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -8104,7 +8113,7 @@ def render_unified_verification_and_tuning_section():
     render_user_trade_journal_section()
 
     # 5. Expandable Detailed Performance Logs & 5-Year Backtest
-    with st.expander("[최근 실거래 성적표 & 상세 검증 내역 보기]", expanded=False):
+    with st.expander("[모의검증 성적표 & 상세 검증 내역 보기]", expanded=False):
         valid_pairs = get_valid_prediction_dates(limit=30)
         latest_pred_d = valid_pairs[-1][0] if valid_pairs else "2026-09-22"
         v_res = _get_quick_pit_verification_res(latest_pred_d, "실시간 당일 단타 (5% 익절)")
