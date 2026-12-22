@@ -8532,6 +8532,82 @@ def render_user_trade_journal_section():
                     unsafe_allow_html=True,
                 )
 
+            def _render_centered_summary_html(df_tbl: pd.DataFrame) -> None:
+                import html as _html
+                cols = list(df_tbl.columns)
+                n_cols = len(cols)
+                n_rows = len(df_tbl)
+                th_cells = "".join(
+                    f"<th style='background:#F8FAFC; color:#475569; font-size:12px; font-weight:600; "
+                    f"text-align:center !important; vertical-align:middle; padding:8px 10px; "
+                    f"border:none; border-bottom:1px solid #E2E8F0; "
+                    f"{'border-right:1px solid #F1F5F9;' if i < n_cols - 1 else ''} white-space:nowrap;'>"
+                    f"{_html.escape(str(c))}</th>"
+                    for i, c in enumerate(cols)
+                )
+                body_rows = []
+                for r_idx, (_, r) in enumerate(df_tbl.iterrows()):
+                    bb = "border-bottom:1px solid #F1F5F9;" if r_idx < n_rows - 1 else ""
+                    tds = []
+                    for c_idx, c in enumerate(cols):
+                        br = "border-right:1px solid #F8FAFC;" if c_idx < n_cols - 1 else ""
+                        val = r[c]
+                        if c_idx == 0:
+                            tds.append(
+                                f"<td style='text-align:center !important; vertical-align:middle; padding:8px 10px; "
+                                f"border:none; {bb} {br} "
+                                f"color:#0F172A; font-weight:500; white-space:nowrap;'>"
+                                f"{_html.escape(str(val))}</td>"
+                            )
+                        else:
+                            if c == "평균수익률(%)":
+                                try:
+                                    fv = float(val)
+                                    disp = f"{fv:+.2f}"
+                                    col_clr = "#DC2626" if fv > 0 else ("#2563EB" if fv < 0 else "#334155")
+                                except Exception:
+                                    disp = str(val)
+                                    col_clr = "#334155"
+                                tds.append(
+                                    f"<td style='text-align:right !important; vertical-align:middle; padding:8px 10px; "
+                                    f"border:none; {bb} {br} "
+                                    f"color:{col_clr}; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap;'>"
+                                    f"{_html.escape(disp)}</td>"
+                                )
+                            elif c == "승률(%)":
+                                try:
+                                    disp = f"{float(val):.1f}"
+                                except Exception:
+                                    disp = str(val)
+                                tds.append(
+                                    f"<td style='text-align:right !important; vertical-align:middle; padding:8px 10px; "
+                                    f"border:none; {bb} {br} "
+                                    f"color:#1E293B; font-variant-numeric:tabular-nums; white-space:nowrap;'>"
+                                    f"{_html.escape(disp)}</td>"
+                                )
+                            else:
+                                try:
+                                    disp = f"{int(val):,}"
+                                except Exception:
+                                    disp = str(val)
+                                tds.append(
+                                    f"<td style='text-align:right !important; vertical-align:middle; padding:8px 10px; "
+                                    f"border:none; {bb} {br} "
+                                    f"color:#1E293B; font-variant-numeric:tabular-nums; white-space:nowrap;'>"
+                                    f"{_html.escape(disp)}</td>"
+                                )
+                    body_rows.append(f"<tr>{''.join(tds)}</tr>")
+                tbl_html = (
+                    "<div style='width:100%; overflow-x:auto; border:1px solid #E2E8F0; border-radius:8px; "
+                    "background:#FFFFFF; margin-bottom:8px; box-sizing:border-box;'>"
+                    "<table style='width:100%; border-collapse:separate; border-spacing:0; font-size:13px; "
+                    "margin:0 !important; border:none !important;'>"
+                    f"<thead><tr>{th_cells}</tr></thead>"
+                    f"<tbody>{''.join(body_rows)}</tbody>"
+                    "</table></div>"
+                )
+                st.markdown(tbl_html, unsafe_allow_html=True)
+
             ts_df = fb.get("time_slot_summary")
             st_df = fb.get("strategy_summary")
             hd_df = fb.get("hold_summary")
@@ -8540,22 +8616,22 @@ def render_user_trade_journal_section():
                 with tb_c1:
                     if isinstance(ts_df, pd.DataFrame) and not ts_df.empty:
                         st.markdown("**매수 시간대별 실매매 성적**")
-                        st.dataframe(ts_df, hide_index=True, use_container_width=True)
+                        _render_centered_summary_html(ts_df)
                 with tb_c2:
                     if isinstance(st_df, pd.DataFrame) and not st_df.empty:
                         st.markdown("**전략별 실매매 성적**")
-                        st.dataframe(st_df, hide_index=True, use_container_width=True)
+                        _render_centered_summary_html(st_df)
             else:
                 if isinstance(ts_df, pd.DataFrame) and not ts_df.empty:
                     st.markdown("**매수 시간대별 실매매 성적**")
-                    st.dataframe(ts_df, hide_index=True, use_container_width=True)
+                    _render_centered_summary_html(ts_df)
                 if isinstance(st_df, pd.DataFrame) and not st_df.empty:
                     st.markdown("**전략별 실매매 성적**")
-                    st.dataframe(st_df, hide_index=True, use_container_width=True)
+                    _render_centered_summary_html(st_df)
 
             if isinstance(hd_df, pd.DataFrame) and not hd_df.empty:
                 with st.expander("[보유 시간대별 성과 보기]", expanded=False):
-                    st.dataframe(hd_df, hide_index=True, use_container_width=True)
+                    _render_centered_summary_html(hd_df)
         else:
             st.info(fb["insights"][0])
 
