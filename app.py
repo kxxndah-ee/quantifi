@@ -8207,19 +8207,18 @@ def render_user_trade_journal_section():
         "청산 거래 5건 이상 누적 시 매일 08:59 자동 최적화 및 재실행 파라미터에 실매매 가중치가 자동 반영됩니다."
     )
 
+    _form_ver = int(st.session_state.get("tj_form_ver", 0))
     _init_stock = ""
     _init_strat_idx = 0  # 기본값: 실시간 당일 단타
     _init_reason_idx = 0  # 기본값: 익절
-    _init_edate = ""
     _init_etime = ""
     _init_eprice = None
     _init_shares = None
-    _init_xdate = ""
     _init_xtime = ""
     _init_xprice = None
     _init_notes = ""
-    _form_key = "user_trade_journal_form_new"
-    _key_prefix = "tj_new_"
+    _form_key = f"user_trade_journal_form_new_{_form_ver}"
+    _key_prefix = f"tj_new_{_form_ver}_"
     _submit_label = "실매매 기록 저장 & 최적화 반영"
 
     with st.container(border=True):
@@ -8233,6 +8232,7 @@ def render_user_trade_journal_section():
                     "종목명 또는 코드",
                     value=_init_stock,
                     placeholder="종목명 또는 코드",
+                    autocomplete="off",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}stock",
                 )
@@ -8273,6 +8273,7 @@ def render_user_trade_journal_section():
                     "매수시각",
                     value=_init_etime,
                     placeholder="매수시각",
+                    autocomplete="off",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}entry_time",
                 )
@@ -8315,6 +8316,7 @@ def render_user_trade_journal_section():
                     "매도시각",
                     value=_init_xtime,
                     placeholder="매도시각",
+                    autocomplete="off",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}exit_time",
                 )
@@ -8333,6 +8335,7 @@ def render_user_trade_journal_section():
                     "메모",
                     value=_init_notes,
                     placeholder="메모",
+                    autocomplete="off",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}notes",
                 )
@@ -8369,6 +8372,7 @@ def render_user_trade_journal_section():
                         }
                         saved_tr = record_user_trade(**_payload)
                         st.session_state["tj_editor_ver"] = int(st.session_state.get("tj_editor_ver", 0)) + 1
+                        st.session_state["tj_form_ver"] = _form_ver + 1
                         _sync_user_trade_opt_state()
                         if saved_tr and saved_tr.get("return_pct") is not None:
                             _hm_txt = f" · 보유 {saved_tr['hold_minutes']}분" if saved_tr.get("hold_minutes") is not None else ""
@@ -8381,7 +8385,7 @@ def render_user_trade_journal_section():
                     except Exception as _save_err:
                         st.error(f"실매매 기록 처리 오류: {_save_err}")
 
-    # Auto-format date (YYYY-MM-DD) and time (HH:MM) live while typing (zero-height hidden helper)
+    # Auto-format time (HH:MM) & strictly disable browser autocomplete history on stock input
     with st.container(key="tj_auto_fmt_hidden"):
         components.html(
             """
@@ -8390,8 +8394,27 @@ def render_user_trade_journal_section():
                 try {
                     const pWin = window.parent;
                     const pDoc = pWin.document;
-                    if (!pDoc || pWin.__qfTradeAutoFmtBound) return;
-                    pWin.__qfTradeAutoFmtBound = true;
+                    if (!pDoc) return;
+                    const disableStockHistory = (el) => {
+                        if (!el || el.tagName !== 'INPUT') return;
+                        const ph = el.getAttribute('placeholder') || '';
+                        if (ph === '종목명 또는 코드') {
+                            el.setAttribute('autocomplete', 'one-time-code');
+                            el.setAttribute('autocorrect', 'off');
+                            el.setAttribute('autocapitalize', 'off');
+                            el.setAttribute('spellcheck', 'false');
+                            el.setAttribute('aria-autocomplete', 'none');
+                            if (!el.dataset.qfNoHistName) {
+                                el.dataset.qfNoHistName = 'qf_stock_' + Math.random().toString(36).slice(2, 9);
+                            }
+                            el.setAttribute('name', el.dataset.qfNoHistName);
+                            const frm = el.closest('form');
+                            if (frm) frm.setAttribute('autocomplete', 'off');
+                        }
+                    };
+                    pDoc.querySelectorAll('input[placeholder="종목명 또는 코드"]').forEach(disableStockHistory);
+                    if (pWin.__qfTradeAutoFmtBoundV2) return;
+                    pWin.__qfTradeAutoFmtBoundV2 = true;
                     const nativeSetter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, 'value').set;
                     const formatDate = (raw) => {
                         const d = String(raw || '').replace(/[^0-9]/g, '').slice(0, 8);
@@ -8404,9 +8427,13 @@ def render_user_trade_journal_section():
                         if (d.length <= 2) return d;
                         return d.slice(0, 2) + ':' + d.slice(2);
                     };
+                    pDoc.addEventListener('focusin', function(ev) {
+                        disableStockHistory(ev.target);
+                    }, true);
                     pDoc.addEventListener('input', function(ev) {
                         const el = ev.target;
                         if (!el || el.tagName !== 'INPUT') return;
+                        disableStockHistory(el);
                         const ph = el.getAttribute('placeholder') || '';
                         let nextVal = null;
                         if (ph === '매수일자' || ph === '매도일자') {
