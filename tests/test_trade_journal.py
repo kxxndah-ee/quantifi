@@ -162,6 +162,42 @@ class TestTradeJournal(unittest.TestCase):
         self.assertEqual(meta["best_proposals"].get("sc_opt_avoid_time_slot"), "09:00~09:30 장초반")
         self.assertIn("사용자 실매매 6건", meta["best_rationale"])
 
+    def test_json_mirror_sync_and_hydration(self):
+        from src.database.trade_journal import _sync_trades_to_json, _hydrate_trades_from_json_if_empty
+        record_user_trade(
+            stock_query="005930",
+            entry_date="2026-12-22",
+            entry_time="09:15",
+            entry_price=70000,
+            exit_date="2026-12-22",
+            exit_time="10:10",
+            exit_price=72100,
+            shares=10,
+            strategy_mode="실시간 당일 단타",
+            exit_reason="익절",
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+        tmp_json = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        tmp_json.close()
+        tmp_db2 = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp_db2.close()
+        try:
+            _sync_trades_to_json(db_path=self.db_path, json_path=tmp_json.name)
+            init_db(tmp_db2.name)
+            restored = _hydrate_trades_from_json_if_empty(db_path=tmp_db2.name, json_path=tmp_json.name)
+            self.assertEqual(restored, 1)
+            df_restored = list_user_trades(db_path=tmp_db2.name)
+            self.assertEqual(len(df_restored), 1)
+            self.assertEqual(df_restored.iloc[0]["code"], "005930")
+        finally:
+            for p in (tmp_json.name, tmp_db2.name):
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+
 
 if __name__ == "__main__":
     unittest.main()

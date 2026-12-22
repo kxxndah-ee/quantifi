@@ -8193,8 +8193,8 @@ def render_user_trade_journal_section():
         _submit_label = f"매매 기록 #{edit_rec['id']} 수정 저장 & 최적화 반영"
     else:
         _init_stock = ""
-        _init_strat_idx = None
-        _init_reason_idx = None
+        _init_strat_idx = 0  # 기본값: 실시간 당일 단타
+        _init_reason_idx = 0  # 기본값: 익절
         _init_edate = ""
         _init_etime = ""
         _init_eprice = None
@@ -8231,7 +8231,7 @@ def render_user_trade_journal_section():
                 tj_stock = st.text_input(
                     "종목명 또는 코드",
                     value=_init_stock,
-                    placeholder="종목명 또는 코드 (예: 삼성전자, 005930)",
+                    placeholder="종목명 또는 코드",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}stock",
                 )
@@ -8240,7 +8240,7 @@ def render_user_trade_journal_section():
                     "참고 전략",
                     TRADE_STRATEGY_OPTIONS,
                     index=_init_strat_idx,
-                    placeholder="참고 전략 (기본: 실시간 당일 단타)",
+                    placeholder="참고 전략",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}strategy",
                 )
@@ -8249,7 +8249,7 @@ def render_user_trade_journal_section():
                     "청산 구분",
                     TRADE_EXIT_REASON_OPTIONS,
                     index=_init_reason_idx,
-                    placeholder="청산 구분 (미선택 시 자동판정)",
+                    placeholder="청산 구분",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}exit_reason",
                 )
@@ -8263,7 +8263,7 @@ def render_user_trade_journal_section():
                 tj_entry_date = st.text_input(
                     "매수일자",
                     value=_init_edate,
-                    placeholder=f"매수일자 (기본: {today_str})",
+                    placeholder="매수일자",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}entry_date",
                 )
@@ -8271,7 +8271,7 @@ def render_user_trade_journal_section():
                 tj_entry_time = st.text_input(
                     "매수시각",
                     value=_init_etime,
-                    placeholder="매수시각 (예: 09:15)",
+                    placeholder="매수시각",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}entry_time",
                 )
@@ -8281,7 +8281,7 @@ def render_user_trade_journal_section():
                     min_value=0,
                     value=_init_eprice,
                     step=100,
-                    placeholder="매수가 (원)",
+                    placeholder="매수가",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}entry_price",
                 )
@@ -8291,7 +8291,7 @@ def render_user_trade_journal_section():
                     min_value=1,
                     value=_init_shares,
                     step=1,
-                    placeholder="수량 (주)",
+                    placeholder="수량",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}shares",
                 )
@@ -8305,7 +8305,7 @@ def render_user_trade_journal_section():
                 tj_exit_date = st.text_input(
                     "매도일자",
                     value=_init_xdate,
-                    placeholder="매도일자 (미입력 시 매수일)",
+                    placeholder="매도일자",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}exit_date",
                 )
@@ -8313,7 +8313,7 @@ def render_user_trade_journal_section():
                 tj_exit_time = st.text_input(
                     "매도시각",
                     value=_init_xtime,
-                    placeholder="매도시각 (예: 10:10)",
+                    placeholder="매도시각",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}exit_time",
                 )
@@ -8323,7 +8323,7 @@ def render_user_trade_journal_section():
                     min_value=0,
                     value=_init_xprice,
                     step=100,
-                    placeholder="매도가 (원, 미청산 시 비움)",
+                    placeholder="매도가",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}exit_price",
                 )
@@ -8331,7 +8331,7 @@ def render_user_trade_journal_section():
                 tj_notes = st.text_input(
                     "메모",
                     value=_init_notes,
-                    placeholder="메모 (선택, 예: 2차 돌파 진입)",
+                    placeholder="메모",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}notes",
                 )
@@ -8385,6 +8385,52 @@ def render_user_trade_journal_section():
                         st.rerun()
                     except Exception as _save_err:
                         st.error(f"실매매 기록 처리 오류: {_save_err}")
+
+        # Auto-format date (YYYY-MM-DD) and time (HH:MM) live while typing
+        components.html(
+            """
+            <script>
+            (function() {
+                try {
+                    const pWin = window.parent;
+                    const pDoc = pWin.document;
+                    if (!pDoc || pWin.__qfTradeAutoFmtBound) return;
+                    pWin.__qfTradeAutoFmtBound = true;
+                    const nativeSetter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, 'value').set;
+                    const formatDate = (raw) => {
+                        const d = String(raw || '').replace(/[^0-9]/g, '').slice(0, 8);
+                        if (d.length <= 4) return d;
+                        if (d.length <= 6) return d.slice(0, 4) + '-' + d.slice(4);
+                        return d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6);
+                    };
+                    const formatTime = (raw) => {
+                        const d = String(raw || '').replace(/[^0-9]/g, '').slice(0, 4);
+                        if (d.length <= 2) return d;
+                        return d.slice(0, 2) + ':' + d.slice(2);
+                    };
+                    pDoc.addEventListener('input', function(ev) {
+                        const el = ev.target;
+                        if (!el || el.tagName !== 'INPUT') return;
+                        const ph = el.getAttribute('placeholder') || '';
+                        let nextVal = null;
+                        if (ph === '매수일자' || ph === '매도일자') {
+                            nextVal = formatDate(el.value);
+                        } else if (ph === '매수시각' || ph === '매도시각') {
+                            nextVal = formatTime(el.value);
+                        } else {
+                            return;
+                        }
+                        if (nextVal !== el.value) {
+                            nativeSetter.call(el, nextVal);
+                            el.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                    }, true);
+                } catch (e) {}
+            })();
+            </script>
+            """,
+            height=0,
+        )
 
     # Real-trade feedback analytics & logged history
     fb = analyze_user_trade_feedback()
@@ -8452,7 +8498,7 @@ def render_user_trade_journal_section():
         else:
             st.info(fb["insights"][0])
 
-        with st.expander(f"[저장된 내 실매매 기록 조회 / 수정 / 삭제 ({fb['total_logged']}건)]", expanded=bool(edit_rec)):
+        with st.expander(f"[저장된 내 실매매 기록 조회 / 수정 / 삭제 ({fb['total_logged']}건)]", expanded=True):
             df_logged = list_user_trades(limit=200)
             if not df_logged.empty:
                 disp_tr = pd.DataFrame({

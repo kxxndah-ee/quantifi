@@ -8,12 +8,154 @@ time-of-day / holding-duration / strategy feedback consumed by the AI optimizer.
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+import json
+import os
 import re
+import tempfile
 import numpy as np
 import pandas as pd
 
-from src.database.models import DB_PATH, get_db_connection, get_now_kst, init_db
+from src.database.models import DATA_DIR, DB_PATH, get_db_connection, get_now_kst, init_db
 from src.core.execution import calculate_net_trade_return
+
+USER_TRADES_JSON_PATH = os.path.join(DATA_DIR, "user_trades.json")
+_HYDRATED_DEFAULT_DB = False
+
+
+def _is_default_db(db_path: str) -> bool:
+    try:
+        return os.path.abspath(db_path) == os.path.abspath(DB_PATH)
+    except Exception:
+        return db_path == DB_PATH
+
+
+def _hydrate_trades_from_json_if_empty(db_path: str = DB_PATH, json_path: str = USER_TRADES_JSON_PATH) -> int:
+    """
+    Restores saved user trade records from persistent JSON mirror when SQLite
+    `trade_executions` is empty (e.g. after a fresh Streamlit Cloud container redeploy).
+    Only runs on the default production DB unless an explicit json_path is passed.
+    """
+    global _HYDRATED_DEFAULT_DB
+    is_default = _is_default_db(db_path)
+    if is_default and _HYDRATED_DEFAULT_DB:
+        return 0
+    if not is_default and json_path == USER_TRADES_JSON_PATH:
+        return 0
+    if not json_path or not os.path.exists(json_path):
+        if is_default:
+            _HYDRATED_DEFAULT_DB = True
+        return 0
+
+    try:
+        with get_db_connection(db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) FROM trade_executions")
+            existing_cnt = int(cursor.fetchone()[0])
+            if existing_cnt > 0:
+                if is_default:
+                    _HYDRATED_DEFAULT_DB = True
+                return 0
+
+            with open(json_path, "r", encoding="utf-8") as f:
+                records = json.load(f)
+            if not isinstance(records, list) or not records:
+                if is_default:
+                    _HYDRATED_DEFAULT_DB = True
+                return 0
+
+            restored = 0
+            for rec in records:
+                if not isinstance(rec, dict) or not rec.get("entry_date") or not rec.get("code"):
+                    continue
+                cursor.execute(
+                    """
+                    INSERT INTO trade_executions (
+                        entry_date, entry_time, code, name, entry_price, shares,
+                        exit_date, exit_time, exit_price, pnl_amount, return_pct,
+                        exit_reason, strategy_mode, hold_minutes,
+                        entry_rsi, entry_vol_ratio, entry_open_gap_pct, entry_val_krw, entry_score,
+                        notes, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rec.get("entry_date"),
+                        rec.get("entry_time", ""),
+                        rec.get("code"),
+                        rec.get("name", rec.get("code")),
+                        float(rec.get("entry_price", 0.0)),
+                        int(rec.get("shares", 1) or 1),
+                        rec.get("exit_date"),
+                        rec.get("exit_time", ""),
+                        float(rec["exit_price"]) if rec.get("exit_price") is not None else None,
+                        float(rec["pnl_amount"]) if rec.get("pnl_amount") is not None else None,
+                        float(rec["return_pct"]) if rec.get("return_pct") is not None else None,
+                        rec.get("exit_reason", ""),
+                        rec.get("strategy_mode", "실시간 당일 단타"),
+                        int(rec["hold_minutes"]) if rec.get("hold_minutes") is not None else None,
+                        float(rec["entry_rsi"]) if rec.get("entry_rsi") is not None else None,
+                        float(rec["entry_vol_ratio"]) if rec.get("entry_vol_ratio") is not None else None,
+                        float(rec["entry_open_gap_pct"]) if rec.get("entry_open_gap_pct") is not None else None,
+                        float(rec["entry_val_krw"]) if rec.get("entry_val_krw") is not None else None,
+                        float(rec["entry_score"]) if rec.get("entry_score") is not None else None,
+                        rec.get("notes", ""),
+                        rec.get("created_at") or get_now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+                    ),
+                )
+                restored += 1
+            conn.commit()
+        if is_default:
+            _HYDRATED_DEFAULT_DB = True
+        return restored
+    except Exception:
+        return 0
+
+
+def _sync_trades_to_json(db_path: str = DB_PATH, json_path: str = USER_TRADES_JSON_PATH) -> None:
+    """Atomically mirrors all rows in `trade_executions` to `data/user_trades.json`."""
+    if not _is_default_db(db_path) and json_path == USER_TRADES_JSON_PATH:
+        return
+    try:
+        with get_db_connection(db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT entry_date, COALESCE(entry_time, '') AS entry_time,
+                       code, name, entry_price, shares,
+                       exit_date, COALESCE(exit_time, '') AS exit_time,
+                       exit_price, pnl_amount, return_pct,
+                       COALESCE(exit_reason, '') AS exit_reason,
+                       COALESCE(strategy_mode, '실시간 당일 단타') AS strategy_mode,
+                       hold_minutes, entry_rsi, entry_vol_ratio,
+                       entry_open_gap_pct, entry_val_krw, entry_score,
+                       COALESCE(notes, '') AS notes, created_at
+                FROM trade_executions
+                ORDER BY id ASC
+                """
+            )
+            rows = [dict(r) for r in cursor.fetchall()]
+
+        os.makedirs(os.path.dirname(json_path), exist_ok=True)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=os.path.dirname(json_path),
+                prefix="user_trades_",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp_f:
+                json.dump(rows, tmp_f, ensure_ascii=False, indent=2)
+                tmp_path = tmp_f.name
+            os.replace(tmp_path, json_path)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+    except Exception:
+        pass
 
 TRADE_STRATEGY_OPTIONS = [
     "실시간 당일 단타",
@@ -346,6 +488,8 @@ def record_user_trade(
         conn.commit()
         trade_id = int(cursor.lastrowid)
 
+    _sync_trades_to_json(db_path)
+
     return {
         "id": trade_id,
         "entry_date": e_date,
@@ -371,6 +515,7 @@ def record_user_trade(
 def list_user_trades(limit: int = 200, db_path: str = DB_PATH) -> pd.DataFrame:
     """Returns logged user trades ordered newest first."""
     init_db(db_path)
+    _hydrate_trades_from_json_if_empty(db_path)
     try:
         with get_db_connection(db_path) as conn:
             cursor = conn.cursor()
@@ -400,6 +545,7 @@ def list_user_trades(limit: int = 200, db_path: str = DB_PATH) -> pd.DataFrame:
 def get_user_trade(trade_id: int, db_path: str = DB_PATH) -> Optional[Dict[str, Any]]:
     """Fetches a single user trade record by id."""
     init_db(db_path)
+    _hydrate_trades_from_json_if_empty(db_path)
     try:
         with get_db_connection(db_path) as conn:
             cursor = conn.cursor()
@@ -531,6 +677,8 @@ def update_user_trade(
         if cursor.rowcount <= 0:
             return None
 
+    _sync_trades_to_json(db_path)
+
     return {
         "id": int(trade_id),
         "entry_date": e_date,
@@ -560,7 +708,10 @@ def delete_user_trade(trade_id: int, db_path: str = DB_PATH) -> bool:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM trade_executions WHERE id = ?", (int(trade_id),))
         conn.commit()
-        return cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
+    if deleted:
+        _sync_trades_to_json(db_path)
+    return deleted
 
 
 def analyze_user_trade_feedback(db_path: str = DB_PATH) -> Dict[str, Any]:
