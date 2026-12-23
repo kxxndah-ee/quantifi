@@ -8224,9 +8224,12 @@ def render_user_trade_journal_section():
     with st.container(border=True):
         with st.form(_form_key, clear_on_submit=True, border=False):
             if not is_mobile_client:
-                r1_c1, r1_c2, r1_c3 = st.columns([1.6, 1.4, 1.1], gap="small")
+                r1_c1, r1_c2, r1_c3, r1_c4, r1_c5, r1_c6 = st.columns(
+                    [1.25, 1.15, 0.85, 0.95, 0.95, 0.95], gap="small"
+                )
             else:
                 r1_c1, r1_c2, r1_c3 = st.columns([1.2, 1.1, 1.0])
+                r1_c4, r1_c5, r1_c6 = st.columns(3, gap="small")
             with r1_c1:
                 tj_stock = st.text_input(
                     "종목명 또는 코드",
@@ -8253,6 +8256,36 @@ def render_user_trade_journal_section():
                     placeholder="청산 구분",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}exit_reason",
+                )
+            with r1_c4:
+                tj_trading_cost = st.number_input(
+                    "매매비용",
+                    min_value=0,
+                    value=None,
+                    step=1,
+                    placeholder="매매비용",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}trading_cost",
+                )
+            with r1_c5:
+                tj_commission = st.number_input(
+                    "수수료",
+                    min_value=0,
+                    value=None,
+                    step=1,
+                    placeholder="수수료",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}commission",
+                )
+            with r1_c6:
+                tj_tax = st.number_input(
+                    "세금",
+                    min_value=0,
+                    value=None,
+                    step=1,
+                    placeholder="세금",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}tax",
                 )
 
             if not is_mobile_client:
@@ -8338,41 +8371,6 @@ def render_user_trade_journal_section():
                     autocomplete="off",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}notes",
-                )
-
-            if not is_mobile_client:
-                r4_c1, r4_c2, r4_c3 = st.columns([1, 1, 1], gap="small")
-            else:
-                r4_c1, r4_c2, r4_c3 = st.columns(3, gap="small")
-            with r4_c1:
-                tj_trading_cost = st.number_input(
-                    "매매비용",
-                    min_value=0,
-                    value=None,
-                    step=1,
-                    placeholder="매매비용",
-                    label_visibility="collapsed",
-                    key=f"{_key_prefix}trading_cost",
-                )
-            with r4_c2:
-                tj_commission = st.number_input(
-                    "수수료",
-                    min_value=0,
-                    value=None,
-                    step=1,
-                    placeholder="수수료",
-                    label_visibility="collapsed",
-                    key=f"{_key_prefix}commission",
-                )
-            with r4_c3:
-                tj_tax = st.number_input(
-                    "세금",
-                    min_value=0,
-                    value=None,
-                    step=1,
-                    placeholder="세금",
-                    label_visibility="collapsed",
-                    key=f"{_key_prefix}tax",
                 )
 
             tj_submit = st.form_submit_button(
