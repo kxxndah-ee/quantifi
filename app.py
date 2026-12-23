@@ -8221,7 +8221,28 @@ def render_user_trade_journal_section():
     _key_prefix = f"tj_new_{_form_ver}_"
     _submit_label = "실매매 기록 저장 & 최적화 반영"
 
-    with st.container(border=True):
+    if not is_mobile_client:
+        st.markdown(
+            """
+            <style>
+            .st-key-tj_compact_form [data-testid="stNumberInputStepDown"],
+            .st-key-tj_compact_form [data-testid="stNumberInputStepUp"],
+            .st-key-tj_compact_form [data-testid="stNumberInput"] button {
+                display: none !important;
+            }
+            .st-key-tj_compact_form [data-testid="stHorizontalBlock"] > div {
+                min-width: 0 !important;
+            }
+            .st-key-tj_compact_form input {
+                padding-left: 8px !important;
+                padding-right: 8px !important;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with st.container(key="tj_compact_form", border=True):
         with st.form(_form_key, clear_on_submit=True, border=False):
             if not is_mobile_client:
                 r1_c1, r1_c2, r1_c3, r1_c4, r1_c5, r1_c6 = st.columns(
@@ -8289,10 +8310,14 @@ def render_user_trade_journal_section():
                 )
 
             if not is_mobile_client:
-                r2_c1, r2_c2, r2_c3, r2_c4 = st.columns([1, 1, 1, 1], gap="small")
+                r2_c1, r2_c2, r2_c3, r2_c4, r2_c5, r2_c6, r2_c7, r2_c8 = st.columns(
+                    [1.25, 0.78, 0.95, 1.25, 0.78, 0.95, 0.78, 1.26], gap="small"
+                )
             else:
                 r2_c1, r2_c2 = st.columns(2)
-                r2_c3, r2_c4 = st.columns(2)
+                r2_c3, r2_c7 = st.columns(2)
+                r2_c4, r2_c5 = st.columns(2)
+                r2_c6, r2_c8 = st.columns(2)
             with r2_c1:
                 tj_entry_date = st.date_input(
                     "매수일자",
@@ -8315,12 +8340,39 @@ def render_user_trade_journal_section():
                     "매수가",
                     min_value=0,
                     value=_init_eprice,
-                    step=100,
+                    step=1,
                     placeholder="매수가",
                     label_visibility="collapsed",
                     key=f"{_key_prefix}entry_price",
                 )
             with r2_c4:
+                tj_exit_date = st.date_input(
+                    "매도일자",
+                    value=today_date,
+                    format="YYYY-MM-DD",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}exit_date",
+                )
+            with r2_c5:
+                tj_exit_time = st.text_input(
+                    "매도시각",
+                    value=_init_xtime,
+                    placeholder="매도시각",
+                    autocomplete="off",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}exit_time",
+                )
+            with r2_c6:
+                tj_exit_price = st.number_input(
+                    "매도가",
+                    min_value=0,
+                    value=_init_xprice,
+                    step=1,
+                    placeholder="매도가",
+                    label_visibility="collapsed",
+                    key=f"{_key_prefix}exit_price",
+                )
+            with r2_c7:
                 tj_shares = st.number_input(
                     "수량",
                     min_value=1,
@@ -8330,40 +8382,7 @@ def render_user_trade_journal_section():
                     label_visibility="collapsed",
                     key=f"{_key_prefix}shares",
                 )
-
-            if not is_mobile_client:
-                r3_c1, r3_c2, r3_c3, r3_c4 = st.columns([1, 1, 1, 1], gap="small")
-            else:
-                r3_c1, r3_c2 = st.columns(2)
-                r3_c3, r3_c4 = st.columns(2)
-            with r3_c1:
-                tj_exit_date = st.date_input(
-                    "매도일자",
-                    value=today_date,
-                    format="YYYY-MM-DD",
-                    label_visibility="collapsed",
-                    key=f"{_key_prefix}exit_date",
-                )
-            with r3_c2:
-                tj_exit_time = st.text_input(
-                    "매도시각",
-                    value=_init_xtime,
-                    placeholder="매도시각",
-                    autocomplete="off",
-                    label_visibility="collapsed",
-                    key=f"{_key_prefix}exit_time",
-                )
-            with r3_c3:
-                tj_exit_price = st.number_input(
-                    "매도가",
-                    min_value=0,
-                    value=_init_xprice,
-                    step=100,
-                    placeholder="매도가",
-                    label_visibility="collapsed",
-                    key=f"{_key_prefix}exit_price",
-                )
-            with r3_c4:
+            with r2_c8:
                 tj_notes = st.text_input(
                     "메모",
                     value=_init_notes,
