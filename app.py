@@ -8168,7 +8168,12 @@ def render_user_trade_journal_section():
         apply_inline_trade_edits,
         delete_user_trades_batch,
         analyze_user_trade_feedback,
+        get_trade_journal_snapshot,
+        replace_all_user_trades,
+        _parse_trades_json_blob,
     )
+    from src.core.webauthn_passkey import get_server_boot_id
+    from src.ui.trade_journal_sync import render_trade_journal_sync_bridge
 
     now_kst = get_now_kst()
     today_date = now_kst.date()
@@ -8198,6 +8203,45 @@ def render_user_trade_journal_section():
                         "best_proposals": _new_props,
                         "status": "completed",
                     })
+                except Exception:
+                    pass
+
+    # Zero-loss persistence bridge: automatically mirrors trades into browser localStorage
+    # and restores them immediately if Streamlit Cloud resets the ephemeral container disk.
+    _tj_snapshot = get_trade_journal_snapshot()
+    st.markdown(
+        "<style>.st-key-tj_sync_hidden { position:absolute !important; width:0 !important; height:0 !important; overflow:hidden !important; opacity:0 !important; pointer-events:none !important; margin:0 !important; padding:0 !important; }</style>",
+        unsafe_allow_html=True,
+    )
+    with st.container(key="tj_sync_hidden"):
+        _tj_restore_ev, _ = render_trade_journal_sync_bridge(
+            _tj_snapshot,
+            boot_id=get_server_boot_id(),
+            key="tj_browser_sync_bridge_v2",
+        )
+    if isinstance(_tj_restore_ev, dict):
+        _rest_nonce = str(_tj_restore_ev.get("nonce") or "")
+        _rest_rev = int(_tj_restore_ev.get("updated_at_ms") or 0)
+        _srv_rev = int(_tj_snapshot.get("updated_at_ms") or 0)
+        if (
+            _rest_nonce
+            and _rest_nonce != st.session_state.get("_last_tj_restore_nonce")
+            and _rest_rev > _srv_rev
+        ):
+            st.session_state["_last_tj_restore_nonce"] = _rest_nonce
+            _rest_rows = _tj_restore_ev.get("rows")
+            if isinstance(_rest_rows, list):
+                try:
+                    _rest_cnt = replace_all_user_trades(
+                        _rest_rows,
+                        updated_at_ms=_rest_rev,
+                        sync_github=True,
+                    )
+                    st.session_state["tj_editor_ver"] = int(st.session_state.get("tj_editor_ver", 0)) + 1
+                    _sync_user_trade_opt_state()
+                    if _rest_cnt > 0:
+                        st.toast(f"자동 백업에서 실매매 기록 {_rest_cnt}건을 복원했습니다.")
+                    st.rerun()
                 except Exception:
                     pass
 
@@ -8768,6 +8812,58 @@ def render_user_trade_journal_section():
                                 st.session_state["tj_editor_ver"] = _ed_ver + 1
                                 _sync_user_trade_opt_state()
                                 st.rerun()
+
+    # Compact persistence status & manual JSON backup/restore safety net
+    with st.expander("[실매매 기록 동기화 상태 및 백업 / 복원]", expanded=False):
+        _gh_ok = bool(_tj_snapshot.get("github_sync_configured"))
+        _gh_st = str(_tj_snapshot.get("github_sync_status") or "unconfigured")
+        if _gh_ok and _gh_st in ("synced", "ready_empty"):
+            st.caption("동기화 상태: GitHub 클라우드(`user-data` 브랜치) + 브라우저 자동 백업 이중 보호 활성")
+        elif _gh_ok:
+            st.caption(f"동기화 상태: 브라우저 자동 백업 활성 (GitHub 동기화 상태: {_gh_st})")
+        else:
+            st.caption(
+                "동기화 상태: 현재 브라우저 자동 백업 활성 (서버 재배포 시 자동 복원). "
+                "기기 간(PC·아이폰) 영구 클라우드 동기화가 필요하면 Streamlit Cloud Secrets에 `GITHUB_TOKEN`을 추가하세요."
+            )
+        _bk_c1, _bk_c2 = st.columns([1, 1], gap="small")
+        with _bk_c1:
+            _bk_json_str = json.dumps(
+                {
+                    "schema_version": 2,
+                    "updated_at_ms": int(_tj_snapshot.get("updated_at_ms") or 0),
+                    "rows": _tj_snapshot.get("rows") or [],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            st.download_button(
+                "실매매 기록 JSON 백업 다운로드",
+                data=_bk_json_str.encode("utf-8"),
+                file_name=f"quantifi_user_trades_{today_str}.json",
+                mime="application/json",
+                use_container_width=True,
+                key="tj_backup_download_btn",
+            )
+        with _bk_c2:
+            _up_bk = st.file_uploader(
+                "백업 JSON 복원",
+                type=["json"],
+                label_visibility="collapsed",
+                key="tj_backup_upload_file",
+            )
+            if _up_bk is not None:
+                if st.button("업로드한 백업 파일로 복원", key="tj_backup_restore_btn", use_container_width=True):
+                    try:
+                        _parsed_bk = json.loads(_up_bk.getvalue().decode("utf-8"))
+                        _, _bk_rows = _parse_trades_json_blob(_parsed_bk)
+                        _rc = replace_all_user_trades(_bk_rows, updated_at_ms=None, sync_github=True)
+                        st.session_state["tj_editor_ver"] = int(st.session_state.get("tj_editor_ver", 0)) + 1
+                        _sync_user_trade_opt_state()
+                        st.toast(f"백업 파일에서 실매매 기록 {_rc}건을 복원했습니다.")
+                        st.rerun()
+                    except Exception as _bk_err:
+                        st.error(f"백업 복원 오류: {_bk_err}")
 
 
 # =========================================================

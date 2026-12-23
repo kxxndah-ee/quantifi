@@ -44,6 +44,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Sync latest user trade journal from user-data branch (if present)
+        run: |
+          if git fetch origin user-data 2>/dev/null; then
+            git checkout origin/user-data -- data/user_trades.json 2>/dev/null || true
+          fi
+
       - name: Run 08:59 KST Verification & Optimization
         env:
           TZ: Asia/Seoul

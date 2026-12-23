@@ -393,5 +393,91 @@ class TestTradeJournal(unittest.TestCase):
         self.assertAlmostEqual(upd2["return_pct"], 4.70, places=2)
 
 
+    def test_replace_all_user_trades_and_versioned_envelope(self):
+        from src.database.trade_journal import (
+            replace_all_user_trades,
+            _parse_trades_json_blob,
+            _write_local_trades_json,
+            _hydrate_trades_from_json_if_empty,
+        )
+
+        # Seed initial stale row
+        record_user_trade(
+            stock_query="005930",
+            entry_date="2026-12-21",
+            entry_time="09:15",
+            entry_price=70000,
+            exit_date="2026-12-21",
+            exit_time="10:00",
+            exit_price=71000,
+            shares=10,
+            enrich_indicators=False,
+            db_path=self.db_path,
+        )
+
+        # Simulate browser auto-backup restoring 2 newer trades
+        restored_rows = [
+            {
+                "entry_date": "2026-12-22",
+                "entry_time": "09:35",
+                "code": "419050",
+                "name": "삼기에너지솔루션즈",
+                "entry_price": 1835.0,
+                "shares": 100,
+                "exit_date": "2026-12-22",
+                "exit_time": "10:15",
+                "exit_price": 1950.0,
+                "pnl_amount": 11500.0,
+                "return_pct": 6.27,
+                "exit_reason": "익절",
+                "strategy_mode": "실시간 당일 단타",
+                "hold_minutes": 40,
+                "trading_cost": 0.0,
+                "commission": 0.0,
+                "tax": 0.0,
+                "notes": "복원 테스트",
+                "created_at": "2026-12-22 10:20:00",
+            },
+            {
+                "entry_date": "2026-12-23",
+                "entry_time": "09:40",
+                "code": "046970",
+                "name": "우리로",
+                "entry_price": 8000.0,
+                "shares": 50,
+                "exit_date": "2026-12-23",
+                "exit_time": "10:05",
+                "exit_price": 8400.0,
+                "pnl_amount": 20000.0,
+                "return_pct": 5.0,
+                "exit_reason": "익절",
+                "strategy_mode": "실시간 당일 단타",
+                "hold_minutes": 25,
+                "trading_cost": 0.0,
+                "commission": 0.0,
+                "tax": 0.0,
+                "notes": "",
+                "created_at": "2026-12-23 10:10:00",
+            },
+        ]
+        cnt = replace_all_user_trades(restored_rows, updated_at_ms=1797990000000, db_path=self.db_path, sync_github=False)
+        self.assertEqual(cnt, 2)
+        df_after = list_user_trades(db_path=self.db_path)
+        self.assertEqual(len(df_after), 2)
+        self.assertSetEqual(set(df_after["code"].tolist()), {"419050", "046970"})
+
+        # Verify v2 envelope parsing & hydration overriding stale rows
+        json_path = os.path.join(os.path.dirname(self.db_path), "v2_trades.json")
+        env = _write_local_trades_json(restored_rows[:1], 1797990009999, json_path=json_path)
+        rev_ms, parsed_rows = _parse_trades_json_blob(env)
+        self.assertEqual(rev_ms, 1797990009999)
+        self.assertEqual(len(parsed_rows), 1)
+        hydrated = _hydrate_trades_from_json_if_empty(db_path=self.db_path, json_path=json_path)
+        self.assertEqual(hydrated, 1)
+        df_hydrated = list_user_trades(db_path=self.db_path)
+        self.assertEqual(len(df_hydrated), 1)
+        self.assertEqual(df_hydrated.iloc[0]["code"], "419050")
+
+
 if __name__ == "__main__":
     unittest.main()

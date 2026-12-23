@@ -8,10 +8,15 @@ time-of-day / holding-duration / strategy feedback consumed by the AI optimizer.
 
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+import base64
 import json
 import os
 import re
 import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import numpy as np
 import pandas as pd
 
@@ -19,7 +24,13 @@ from src.database.models import DATA_DIR, DB_PATH, get_db_connection, get_now_ks
 from src.core.execution import calculate_net_trade_return
 
 USER_TRADES_JSON_PATH = os.path.join(DATA_DIR, "user_trades.json")
+_DEFAULT_GITHUB_REPO = "kxxndah-ee/quantifi"
+_DEFAULT_GITHUB_DATA_BRANCH = "user-data"
+_GITHUB_TRADES_PATH = "data/user_trades.json"
+
 _HYDRATED_DEFAULT_DB = False
+_CURRENT_TRADE_REV_MS = 0
+_LAST_GITHUB_SYNC_STATUS = "unconfigured"
 
 
 def _is_default_db(db_path: str) -> bool:
@@ -29,84 +40,322 @@ def _is_default_db(db_path: str) -> bool:
         return db_path == DB_PATH
 
 
+def _get_secret_or_env(name: str, default: str = "") -> str:
+    val = os.environ.get(name, "").strip()
+    if val:
+        return val
+    try:
+        import streamlit as st
+        if hasattr(st, "secrets") and name in st.secrets:
+            s_val = str(st.secrets[name]).strip()
+            if s_val:
+                return s_val
+    except Exception:
+        pass
+    return default
+
+
+def _get_github_sync_config() -> Tuple[str, str, str]:
+    """Returns (token, repo, branch) for durable GitHub data-branch sync."""
+    token = _get_secret_or_env("GITHUB_TOKEN") or _get_secret_or_env("GH_TOKEN")
+    repo = _get_secret_or_env("GITHUB_REPO", _DEFAULT_GITHUB_REPO)
+    branch = _get_secret_or_env("GITHUB_DATA_BRANCH", _DEFAULT_GITHUB_DATA_BRANCH)
+    return token, repo, branch
+
+
+def is_github_trade_sync_configured() -> bool:
+    token, repo, _ = _get_github_sync_config()
+    return bool(token and repo and "/" in repo)
+
+
+def _parse_trades_json_blob(raw_obj: Any) -> Tuple[int, List[Dict[str, Any]]]:
+    """
+    Parses either v2 envelope `{"schema_version": 2, "updated_at_ms": ..., "rows": [...]}`
+    or legacy list `[...]`. Returns `(updated_at_ms, rows)`.
+    """
+    if isinstance(raw_obj, dict):
+        rows = raw_obj.get("rows")
+        rev_ms = int(raw_obj.get("updated_at_ms") or 0)
+        if isinstance(rows, list):
+            return max(0, rev_ms), [r for r in rows if isinstance(r, dict)]
+        return max(0, rev_ms), []
+    if isinstance(raw_obj, list):
+        return 0, [r for r in raw_obj if isinstance(r, dict)]
+    return 0, []
+
+
+def _read_local_trades_json(json_path: str = USER_TRADES_JSON_PATH) -> Tuple[int, List[Dict[str, Any]], bool]:
+    if not json_path or not os.path.exists(json_path):
+        return 0, [], False
+    try:
+        with open(json_path, "r", encoding="utf-8") as f:
+            raw_obj = json.load(f)
+        rev_ms, rows = _parse_trades_json_blob(raw_obj)
+        return rev_ms, rows, True
+    except Exception:
+        return 0, [], False
+
+
+def _github_api_request(
+    method: str,
+    url: str,
+    token: str,
+    payload: Optional[Dict[str, Any]] = None,
+    timeout: float = 6.0,
+) -> Tuple[int, Optional[Dict[str, Any]]]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "quantifi-trade-journal-sync",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    data_bytes = None
+    if payload is not None:
+        data_bytes = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return int(resp.status), (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read().decode("utf-8"))
+        except Exception:
+            body = None
+        return int(e.code), body
+    except Exception:
+        return 0, None
+
+
+def _ensure_github_data_branch(token: str, repo: str, branch: str) -> bool:
+    """Ensures the dedicated data branch exists on GitHub (branched from default main)."""
+    ref_url = f"https://api.github.com/repos/{repo}/git/ref/heads/{urllib.parse.quote(branch, safe='')}"
+    status, _ = _github_api_request("GET", ref_url, token)
+    if status == 200:
+        return True
+    if status != 404:
+        return False
+
+    main_url = f"https://api.github.com/repos/{repo}/git/ref/heads/main"
+    m_status, m_body = _github_api_request("GET", main_url, token)
+    if m_status != 200 or not isinstance(m_body, dict):
+        return False
+    base_sha = (m_body.get("object") or {}).get("sha")
+    if not base_sha:
+        return False
+
+    create_url = f"https://api.github.com/repos/{repo}/git/refs"
+    c_status, _ = _github_api_request(
+        "POST",
+        create_url,
+        token,
+        payload={"ref": f"refs/heads/{branch}", "sha": base_sha},
+    )
+    return c_status in (200, 201, 422)
+
+
+def _fetch_trades_from_github() -> Optional[Tuple[int, List[Dict[str, Any]]]]:
+    """Fetches durable `data/user_trades.json` from the dedicated GitHub data branch."""
+    global _LAST_GITHUB_SYNC_STATUS
+    token, repo, branch = _get_github_sync_config()
+    if not token or not repo:
+        _LAST_GITHUB_SYNC_STATUS = "unconfigured"
+        return None
+    url = (
+        f"https://api.github.com/repos/{repo}/contents/{_GITHUB_TRADES_PATH}"
+        f"?ref={urllib.parse.quote(branch, safe='')}"
+    )
+    status, body = _github_api_request("GET", url, token, timeout=5.0)
+    if status == 200 and isinstance(body, dict) and body.get("content"):
+        try:
+            decoded = base64.b64decode(str(body["content"])).decode("utf-8")
+            rev_ms, rows = _parse_trades_json_blob(json.loads(decoded))
+            _LAST_GITHUB_SYNC_STATUS = "synced"
+            return rev_ms, rows
+        except Exception:
+            _LAST_GITHUB_SYNC_STATUS = "parse_error"
+            return None
+    if status == 404:
+        _LAST_GITHUB_SYNC_STATUS = "ready_empty"
+    elif status in (401, 403):
+        _LAST_GITHUB_SYNC_STATUS = "auth_error"
+    else:
+        _LAST_GITHUB_SYNC_STATUS = "offline"
+    return None
+
+
+def _push_trades_to_github(envelope: Dict[str, Any]) -> bool:
+    """Commits `data/user_trades.json` to the dedicated GitHub data branch (no main redeploy)."""
+    global _LAST_GITHUB_SYNC_STATUS
+    token, repo, branch = _get_github_sync_config()
+    if not token or not repo:
+        _LAST_GITHUB_SYNC_STATUS = "unconfigured"
+        return False
+    if not _ensure_github_data_branch(token, repo, branch):
+        _LAST_GITHUB_SYNC_STATUS = "branch_error"
+        return False
+
+    get_url = (
+        f"https://api.github.com/repos/{repo}/contents/{_GITHUB_TRADES_PATH}"
+        f"?ref={urllib.parse.quote(branch, safe='')}"
+    )
+    put_url = f"https://api.github.com/repos/{repo}/contents/{_GITHUB_TRADES_PATH}"
+    content_b64 = base64.b64encode(
+        json.dumps(envelope, ensure_ascii=False, indent=2).encode("utf-8")
+    ).decode("ascii")
+
+    for _attempt in range(2):
+        g_status, g_body = _github_api_request("GET", get_url, token, timeout=5.0)
+        sha = g_body.get("sha") if (g_status == 200 and isinstance(g_body, dict)) else None
+        payload: Dict[str, Any] = {
+            "message": f"chore: sync user trade journal ({len(envelope.get('rows', []))} trades) [skip ci]",
+            "content": content_b64,
+            "branch": branch,
+        }
+        if sha:
+            payload["sha"] = sha
+        p_status, _ = _github_api_request("PUT", put_url, token, payload=payload, timeout=7.0)
+        if p_status in (200, 201):
+            _LAST_GITHUB_SYNC_STATUS = "synced"
+            return True
+        if p_status != 409:
+            _LAST_GITHUB_SYNC_STATUS = "auth_error" if p_status in (401, 403) else "push_error"
+            return False
+    _LAST_GITHUB_SYNC_STATUS = "conflict"
+    return False
+
+
+def _query_all_trade_rows_raw(db_path: str = DB_PATH) -> List[Dict[str, Any]]:
+    with get_db_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT entry_date, COALESCE(entry_time, '') AS entry_time,
+                   code, name, entry_price, shares,
+                   exit_date, COALESCE(exit_time, '') AS exit_time,
+                   exit_price, pnl_amount, return_pct,
+                   COALESCE(exit_reason, '') AS exit_reason,
+                   COALESCE(strategy_mode, '실시간 당일 단타') AS strategy_mode,
+                   hold_minutes, entry_rsi, entry_vol_ratio,
+                   entry_open_gap_pct, entry_val_krw, entry_score,
+                   COALESCE(trading_cost, 0) AS trading_cost,
+                   COALESCE(commission, 0) AS commission,
+                   COALESCE(tax, 0) AS tax,
+                   COALESCE(notes, '') AS notes, created_at
+            FROM trade_executions
+            ORDER BY id ASC
+            """
+        )
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def _write_rows_into_sqlite(records: List[Dict[str, Any]], db_path: str = DB_PATH) -> int:
+    """Replaces all rows in SQLite `trade_executions` inside a single atomic transaction."""
+    init_db(db_path)
+    restored = 0
+    with get_db_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM trade_executions")
+        for rec in records:
+            if not isinstance(rec, dict) or not rec.get("entry_date") or not rec.get("code"):
+                continue
+            cursor.execute(
+                """
+                INSERT INTO trade_executions (
+                    entry_date, entry_time, code, name, entry_price, shares,
+                    exit_date, exit_time, exit_price, pnl_amount, return_pct,
+                    exit_reason, strategy_mode, hold_minutes,
+                    entry_rsi, entry_vol_ratio, entry_open_gap_pct, entry_val_krw, entry_score,
+                    trading_cost, commission, tax,
+                    notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rec.get("entry_date"),
+                    rec.get("entry_time", ""),
+                    str(rec.get("code")),
+                    str(rec.get("name", rec.get("code"))),
+                    float(rec.get("entry_price", 0.0) or 0.0),
+                    max(1, int(rec.get("shares", 1) or 1)),
+                    rec.get("exit_date"),
+                    rec.get("exit_time", ""),
+                    float(rec["exit_price"]) if rec.get("exit_price") not in (None, "") else None,
+                    float(rec["pnl_amount"]) if rec.get("pnl_amount") not in (None, "") else None,
+                    float(rec["return_pct"]) if rec.get("return_pct") not in (None, "") else None,
+                    rec.get("exit_reason", ""),
+                    rec.get("strategy_mode", "실시간 당일 단타"),
+                    int(rec["hold_minutes"]) if rec.get("hold_minutes") not in (None, "") else None,
+                    float(rec["entry_rsi"]) if rec.get("entry_rsi") not in (None, "") else None,
+                    float(rec["entry_vol_ratio"]) if rec.get("entry_vol_ratio") not in (None, "") else None,
+                    float(rec["entry_open_gap_pct"]) if rec.get("entry_open_gap_pct") not in (None, "") else None,
+                    float(rec["entry_val_krw"]) if rec.get("entry_val_krw") not in (None, "") else None,
+                    float(rec["entry_score"]) if rec.get("entry_score") not in (None, "") else None,
+                    float(rec.get("trading_cost", 0.0) or 0.0),
+                    float(rec.get("commission", 0.0) or 0.0),
+                    float(rec.get("tax", 0.0) or 0.0),
+                    rec.get("notes", ""),
+                    rec.get("created_at") or get_now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+                ),
+            )
+            restored += 1
+        conn.commit()
+    return restored
+
+
 def _hydrate_trades_from_json_if_empty(db_path: str = DB_PATH, json_path: str = USER_TRADES_JSON_PATH) -> int:
     """
-    Restores saved user trade records from persistent JSON mirror when SQLite
-    `trade_executions` is empty (e.g. after a fresh Streamlit Cloud container redeploy).
-    Only runs on the default production DB unless an explicit json_path is passed.
+    Restores saved user trade records from durable JSON / GitHub data branch when
+    starting on a fresh container (or when durable store has a newer `updated_at_ms`
+    than the stale git-snapshot `app.db`).
     """
-    global _HYDRATED_DEFAULT_DB
+    global _HYDRATED_DEFAULT_DB, _CURRENT_TRADE_REV_MS
     is_default = _is_default_db(db_path)
     if is_default and _HYDRATED_DEFAULT_DB:
         return 0
     if not is_default and json_path == USER_TRADES_JSON_PATH:
         return 0
-    if not json_path or not os.path.exists(json_path):
-        if is_default:
-            _HYDRATED_DEFAULT_DB = True
-        return 0
 
     try:
+        local_rev, local_rows, local_exists = _read_local_trades_json(json_path)
+        chosen_rev = local_rev
+        chosen_rows = local_rows
+        chosen_exists = local_exists
+        from_remote = False
+
+        if is_default:
+            remote_res = _fetch_trades_from_github()
+            if remote_res is not None:
+                rem_rev, rem_rows = remote_res
+                if rem_rev > chosen_rev or (not chosen_exists and rem_rows):
+                    chosen_rev = rem_rev
+                    chosen_rows = rem_rows
+                    chosen_exists = True
+                    from_remote = True
+
         with get_db_connection(db_path) as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM trade_executions")
             existing_cnt = int(cursor.fetchone()[0])
-            if existing_cnt > 0:
-                if is_default:
-                    _HYDRATED_DEFAULT_DB = True
-                return 0
 
-            with open(json_path, "r", encoding="utf-8") as f:
-                records = json.load(f)
-            if not isinstance(records, list) or not records:
-                if is_default:
-                    _HYDRATED_DEFAULT_DB = True
-                return 0
+        should_restore = False
+        if chosen_exists:
+            if existing_cnt == 0 and len(chosen_rows) > 0:
+                should_restore = True
+            elif chosen_rev > _CURRENT_TRADE_REV_MS and (from_remote or chosen_rev > 0):
+                # Durable store has an explicit newer revision than the container's git snapshot
+                should_restore = True
 
-            restored = 0
-            for rec in records:
-                if not isinstance(rec, dict) or not rec.get("entry_date") or not rec.get("code"):
-                    continue
-                cursor.execute(
-                    """
-                    INSERT INTO trade_executions (
-                        entry_date, entry_time, code, name, entry_price, shares,
-                        exit_date, exit_time, exit_price, pnl_amount, return_pct,
-                        exit_reason, strategy_mode, hold_minutes,
-                        entry_rsi, entry_vol_ratio, entry_open_gap_pct, entry_val_krw, entry_score,
-                        trading_cost, commission, tax,
-                        notes, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        rec.get("entry_date"),
-                        rec.get("entry_time", ""),
-                        rec.get("code"),
-                        rec.get("name", rec.get("code")),
-                        float(rec.get("entry_price", 0.0)),
-                        int(rec.get("shares", 1) or 1),
-                        rec.get("exit_date"),
-                        rec.get("exit_time", ""),
-                        float(rec["exit_price"]) if rec.get("exit_price") is not None else None,
-                        float(rec["pnl_amount"]) if rec.get("pnl_amount") is not None else None,
-                        float(rec["return_pct"]) if rec.get("return_pct") is not None else None,
-                        rec.get("exit_reason", ""),
-                        rec.get("strategy_mode", "실시간 당일 단타"),
-                        int(rec["hold_minutes"]) if rec.get("hold_minutes") is not None else None,
-                        float(rec["entry_rsi"]) if rec.get("entry_rsi") is not None else None,
-                        float(rec["entry_vol_ratio"]) if rec.get("entry_vol_ratio") is not None else None,
-                        float(rec["entry_open_gap_pct"]) if rec.get("entry_open_gap_pct") is not None else None,
-                        float(rec["entry_val_krw"]) if rec.get("entry_val_krw") is not None else None,
-                        float(rec["entry_score"]) if rec.get("entry_score") is not None else None,
-                        float(rec.get("trading_cost", 0.0) or 0.0),
-                        float(rec.get("commission", 0.0) or 0.0),
-                        float(rec.get("tax", 0.0) or 0.0),
-                        rec.get("notes", ""),
-                        rec.get("created_at") or get_now_kst().strftime("%Y-%m-%d %H:%M:%S"),
-                    ),
-                )
-                restored += 1
-            conn.commit()
+        restored = 0
+        if should_restore:
+            restored = _write_rows_into_sqlite(chosen_rows, db_path=db_path)
+            if is_default:
+                _CURRENT_TRADE_REV_MS = max(_CURRENT_TRADE_REV_MS, chosen_rev)
+                if from_remote:
+                    _write_local_trades_json(chosen_rows, _CURRENT_TRADE_REV_MS, json_path=json_path)
+        elif is_default and local_rev > _CURRENT_TRADE_REV_MS:
+            _CURRENT_TRADE_REV_MS = local_rev
+
         if is_default:
             _HYDRATED_DEFAULT_DB = True
         return restored
@@ -114,55 +363,119 @@ def _hydrate_trades_from_json_if_empty(db_path: str = DB_PATH, json_path: str = 
         return 0
 
 
-def _sync_trades_to_json(db_path: str = DB_PATH, json_path: str = USER_TRADES_JSON_PATH) -> None:
-    """Atomically mirrors all rows in `trade_executions` to `data/user_trades.json`."""
-    if not _is_default_db(db_path) and json_path == USER_TRADES_JSON_PATH:
-        return
+def _write_local_trades_json(
+    rows: List[Dict[str, Any]],
+    updated_at_ms: int,
+    json_path: str = USER_TRADES_JSON_PATH,
+) -> Dict[str, Any]:
+    envelope = {
+        "schema_version": 2,
+        "updated_at_ms": int(updated_at_ms),
+        "rows": rows,
+    }
+    os.makedirs(os.path.dirname(json_path), exist_ok=True)
+    tmp_path = None
     try:
-        with get_db_connection(db_path) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT entry_date, COALESCE(entry_time, '') AS entry_time,
-                       code, name, entry_price, shares,
-                       exit_date, COALESCE(exit_time, '') AS exit_time,
-                       exit_price, pnl_amount, return_pct,
-                       COALESCE(exit_reason, '') AS exit_reason,
-                       COALESCE(strategy_mode, '실시간 당일 단타') AS strategy_mode,
-                       hold_minutes, entry_rsi, entry_vol_ratio,
-                       entry_open_gap_pct, entry_val_krw, entry_score,
-                       COALESCE(trading_cost, 0) AS trading_cost,
-                       COALESCE(commission, 0) AS commission,
-                       COALESCE(tax, 0) AS tax,
-                       COALESCE(notes, '') AS notes, created_at
-                FROM trade_executions
-                ORDER BY id ASC
-                """
-            )
-            rows = [dict(r) for r in cursor.fetchall()]
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=os.path.dirname(json_path),
+            prefix="user_trades_",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_f:
+            json.dump(envelope, tmp_f, ensure_ascii=False, indent=2)
+            tmp_path = tmp_f.name
+        os.replace(tmp_path, json_path)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+    return envelope
 
-        os.makedirs(os.path.dirname(json_path), exist_ok=True)
-        tmp_path = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=os.path.dirname(json_path),
-                prefix="user_trades_",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp_f:
-                json.dump(rows, tmp_f, ensure_ascii=False, indent=2)
-                tmp_path = tmp_f.name
-            os.replace(tmp_path, json_path)
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
+
+def _sync_trades_to_json(
+    db_path: str = DB_PATH,
+    json_path: str = USER_TRADES_JSON_PATH,
+    bump_rev: bool = True,
+    explicit_rev_ms: Optional[int] = None,
+    sync_github: bool = True,
+) -> int:
+    """
+    Atomically mirrors all rows in `trade_executions` to `data/user_trades.json`
+    (with monotonic server `updated_at_ms`) and pushes to GitHub `user-data` branch
+    when `GITHUB_TOKEN` is configured.
+    """
+    global _CURRENT_TRADE_REV_MS
+    is_default = _is_default_db(db_path)
+    if not is_default and json_path == USER_TRADES_JSON_PATH:
+        return 0
+    try:
+        rows = _query_all_trade_rows_raw(db_path)
+        now_ms = int(time.time() * 1000)
+        if explicit_rev_ms is not None:
+            next_rev = max(0, int(explicit_rev_ms))
+        elif bump_rev:
+            base_rev = _CURRENT_TRADE_REV_MS if is_default else 0
+            next_rev = max(base_rev + 1, now_ms)
+        else:
+            next_rev = _CURRENT_TRADE_REV_MS if is_default else now_ms
+
+        if is_default:
+            _CURRENT_TRADE_REV_MS = next_rev
+
+        envelope = _write_local_trades_json(rows, next_rev, json_path=json_path)
+        if is_default and sync_github and is_github_trade_sync_configured():
+            _push_trades_to_github(envelope)
+        return next_rev
     except Exception:
-        pass
+        return _CURRENT_TRADE_REV_MS
+
+
+def get_trade_journal_snapshot(db_path: str = DB_PATH) -> Dict[str, Any]:
+    """
+    Returns the current authoritative server snapshot of user trades (including
+    `updated_at_ms` revision and sync status) for browser localStorage mirroring.
+    """
+    init_db(db_path)
+    _hydrate_trades_from_json_if_empty(db_path)
+    rows = _query_all_trade_rows_raw(db_path)
+    rev_ms = _CURRENT_TRADE_REV_MS if _is_default_db(db_path) else 0
+    return {
+        "schema_version": 2,
+        "updated_at_ms": int(rev_ms),
+        "rows": rows,
+        "github_sync_configured": is_github_trade_sync_configured(),
+        "github_sync_status": _LAST_GITHUB_SYNC_STATUS,
+    }
+
+
+def replace_all_user_trades(
+    records: List[Dict[str, Any]],
+    updated_at_ms: Optional[int] = None,
+    db_path: str = DB_PATH,
+    sync_github: bool = True,
+) -> int:
+    """
+    Replaces all user trades in SQLite with `records` (e.g. restored from browser
+    auto-backup after a container redeploy or uploaded JSON backup) and persists
+    the snapshot locally and to GitHub `user-data` if configured.
+    """
+    global _HYDRATED_DEFAULT_DB
+    init_db(db_path)
+    clean_records = [r for r in (records or []) if isinstance(r, dict) and r.get("entry_date") and r.get("code")]
+    restored = _write_rows_into_sqlite(clean_records, db_path=db_path)
+    if _is_default_db(db_path):
+        _HYDRATED_DEFAULT_DB = True
+    _sync_trades_to_json(
+        db_path=db_path,
+        bump_rev=(updated_at_ms is None),
+        explicit_rev_ms=updated_at_ms,
+        sync_github=sync_github,
+    )
+    return restored
 
 TRADE_STRATEGY_OPTIONS = [
     "실시간 당일 단타",
