@@ -8092,6 +8092,7 @@ def render_unified_verification_and_tuning_section():
 
     # 4. AI Multi-Horizon Comparison & Applied Tuning Table
     st.markdown("#### [AI 주기별 진단 비교 및 최적 파라미터 적용 판정표]")
+    _safe_rationale = str(meta_opt.get("best_rationale", "")).replace("~", "–")
     st.markdown(
         f"""
         <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; padding:10px 14px; margin-bottom:10px;">
@@ -8099,13 +8100,17 @@ def render_unified_verification_and_tuning_section():
                 AI 수익률 극대화 최적 추천 주기: <span style="color:#0284C7;">{best_horizon_lbl}</span> (자동 추천 적용)
             </div>
             <div style="font-size:0.78rem; color:#475569; margin-top:4px;">
-                {meta_opt["best_rationale"]}
+                {_safe_rationale}
             </div>
         </div>
         """,
         unsafe_allow_html=True
     )
-    st.table(meta_opt["comparative_table"])
+    _comp_tbl_safe = meta_opt["comparative_table"].copy()
+    for _col in _comp_tbl_safe.columns:
+        if _comp_tbl_safe[_col].dtype == object:
+            _comp_tbl_safe[_col] = _comp_tbl_safe[_col].astype(str).str.replace("~", "–", regex=False)
+    st.table(_comp_tbl_safe)
 
     st.markdown("---")
 

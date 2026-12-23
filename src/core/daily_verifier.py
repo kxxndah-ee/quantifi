@@ -1199,7 +1199,7 @@ def _optimize_horizon_from_trades(
             "baseline_count": 0,
             "confidence": 65,
             "proposals": props,
-            "description": "거래량 1.1~3.5배 · RSI 58~75 · 대금 150억↑ · 스코어 70점↑ · 갭 +2.5%↓",
+            "description": "거래량 1.1–3.5배 · RSI 58–75 · 대금 150억↑ · 스코어 70점↑ · 갭 +2.5%↓",
             "evaluation": "누적 실거래 표본이 부족하여 워크포워드 검증 기본 파라미터를 적용합니다.",
             "used_fallback": True,
         }
@@ -1321,8 +1321,8 @@ def _optimize_horizon_from_trades(
     )
 
     desc = (
-        f"거래량 {best_cfg['v_min']:.1f}~{best_cfg['v_max']:.1f}배 · "
-        f"RSI {best_cfg['r_min']:.0f}~{best_cfg['r_max']:.0f} · "
+        f"거래량 {best_cfg['v_min']:.1f}–{best_cfg['v_max']:.1f}배 · "
+        f"RSI {best_cfg['r_min']:.0f}–{best_cfg['r_max']:.0f} · "
         f"대금 {best_cfg['val_b']}억↑ · 스코어 {best_cfg['sc_min']:.0f}점↑ · "
         f"갭 +{best_cfg['g_max']:.1f}%↓"
     )
