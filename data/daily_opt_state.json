@@ -1,14 +1,14 @@
 {
   "scheduled_time_kst": "08:59",
   "trigger_source": "github_actions_0859",
-  "last_run_at": "2026-12-29 15:37:08",
-  "last_run_date": "2026-12-29",
+  "last_run_at": "2026-12-30 14:42:16",
+  "last_run_date": "2026-12-30",
   "settled_count": 0,
   "weekly_days_verified": 5,
   "best_horizon_key": "monthly",
   "best_horizon_label": "1개월 장기 진단 (25거래일+)",
-  "best_expected_return": 2.11,
-  "best_expected_win_rate": 78.9,
+  "best_expected_return": 1.99,
+  "best_expected_win_rate": 76.9,
   "best_proposals": {
     "sc_intraday_gain_range": [
       2.5,
