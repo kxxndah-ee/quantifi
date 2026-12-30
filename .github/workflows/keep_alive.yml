@@ -1,0 +1,46 @@
+name: Keep Streamlit Cloud App Awake
+
+on:
+  schedule:
+    # Every 6 hours (00:00, 06:00, 12:00, 18:00 UTC = 09:00, 15:00, 21:00, 03:00 KST)
+    - cron: '0 */6 * * *'
+    # Pre-market morning wake-up at 08:15 KST (23:15 UTC) before PC boot / Chrome restore
+    - cron: '15 23 * * *'
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Target Streamlit Cloud URL'
+        required: false
+        default: 'https://quantifi-kr.streamlit.app/'
+
+concurrency:
+  group: keep-streamlit-awake
+  cancel-in-progress: true
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright Chromium
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright
+          python -m playwright install chromium --with-deps
+
+      - name: Wake and ping Streamlit Cloud app
+        env:
+          STREAMLIT_APP_URL: ${{ github.event.inputs.app_url || vars.STREAMLIT_APP_URL || 'https://quantifi-kr.streamlit.app/' }}
+        run: |
+          python scripts/keep_alive_streamlit.py
